@@ -1,0 +1,87 @@
+app:
+  name: "Hệ thống Phát hiện Hallucination trong LLM"
+  version: "1.0.0"
+  language: "vi"
+  device: "auto" # auto | cpu | cuda
+
+paths:
+  data_dir: "data"
+  raw_data_dir: "data/raw"
+  processed_data_dir: "data/processed"
+  models_dir: "models"
+  cache_dir: "models/cache"
+  checkpoints_dir: "models/checkpoints"
+  results_dir: "results"
+  logs_dir: "logs"
+  db_path: "results/hallucination_detection.db"
+
+models:
+  local_files_only: true
+  qwen_judge:
+    model_id: "Qwen/Qwen2.5-7B-Instruct"
+    local_path: "models/cache/Qwen2.5-7B-Instruct"
+    lora_adapter_path: ""
+    max_new_tokens: 1024
+    temperature: 0.1
+    load_in_4bit: false
+  hhem:
+    model_id: "vectara/hallucination_evaluation_model"
+    local_path: "models/cache/hhem-2.1"
+    threshold: 0.5
+  nli:
+    model_id: "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"
+    local_path: "models/cache/deberta-v3-nli"
+    entailment_threshold: 0.55
+    contradiction_threshold: 0.55
+  embedding:
+    model_id: "sentence-transformers/all-MiniLM-L6-v2"
+    local_path: "models/cache/all-MiniLM-L6-v2"
+  qwen_vl:
+    model_id: "Qwen/Qwen2.5-VL-7B-Instruct"
+    local_path: "models/cache/Qwen2.5-VL-7B-Instruct"
+    load_in_4bit: true
+
+detection:
+  hallucination_threshold: 0.5
+  enabled_methods:
+    factscore: true
+    selfcheckgpt: true
+    hhem: true
+    llm_judge: true
+    nli: true
+  factscore:
+    top_k_evidence: 3
+    verifier_backend: "auto" # auto | nli | retrieval_lexical | llm
+    require_neural_verifier: false
+    support_threshold: 0.45
+    contradiction_threshold: 0.50
+  selfcheckgpt:
+    num_samples: 5
+    temperature: 0.7
+    similarity_backend: "auto" # auto | embedding | tfidf | nli
+    inconsistency_threshold: 0.50
+  hhem:
+    hallucination_threshold: 0.50
+  llm_judge:
+    provider: "none" # none | local_hf | openai_compatible
+    api_base: "http://localhost:8000/v1"
+    api_model: "Qwen/Qwen2.5-7B-Instruct"
+    timeout_seconds: 60
+  nli:
+    top_k_evidence: 3
+    entailment_threshold: 0.55
+    contradiction_threshold: 0.55
+
+retrieval:
+  chunk_size_sentences: 2
+  bm25_k1: 1.5
+  bm25_b: 0.75
+  dense_weight: 0.5
+  sparse_weight: 0.5
+
+evaluation:
+  positive_verdicts:
+    - "Contradicted"
+    - "Not Supported"
+  default_threshold: 0.5
+  random_seed: 42

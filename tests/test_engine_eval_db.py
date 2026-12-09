@@ -1,0 +1,107 @@
+"""Integration tests for DetectionEngine, EvaluationEngine, and SQLite DatabaseManager."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from config.config import AppConfig
+from src.database.db_manager import DatabaseManager
+from src.detection.engine import DetectionEngine
+from src.evaluation.metrics import EvaluationEngine
+from src.schemas import ClaimResult, DatasetSample, DetectionRequest, MethodResult, MethodStatus, Verdict
+
+
+def test_detection_engine_enable_disable_and_db_persistence(tmp_path: Path) -> None:
+    cfg = AppConfig.load()
+    db_path = tmp_path / "test_history.db"
+    cfg.set("paths.db_path", str(db_path))
+
+    engine = DetectionEngine(config=cfg)
+    engine.set_method_enabled("hhem", False)
+
+    req = DetectionRequest(
+        question="What is the capital of Vietnam?",
+        context="Hanoi is the capital city of Vietnam.",
+        answer="Hanoi is the capital city of Vietnam.",
+        reference_samples=["Hanoi is Vietnam's capital."],
+    )
+    report = engine.run(req)
+    assert "factscore" in report.method_results
+    assert report.method_results["factscore"].status == MethodStatus.COMPLETED
+    assert report.method_results["hhem"].status == MethodStatus.DISABLED
+    assert report.consensus_verdict == Verdict.SUPPORTED
+
+    db = DatabaseManager(db_path)
+    saved_id = db.save_report(report)
+    assert saved_id == report.request_id
+
+    rows = db.list_analyses(search_text="Vietnam")
+    assert len(rows) == 1
+    detail = db.get_analysis_detail(saved_id)
+    assert detail is not None
+    assert len(detail["methods"]) == len(report.method_results)
+
+    stats = db.get_dashboard_stats()
+    assert stats["total_analyses"] == 1
+    assert stats["supported_rate"] == 1.0
+
+    assert db.delete_analysis(saved_id) is True
+    assert db.list_analyses() == []
+
+
+def test_evaluation_engine_answer_and_claim_levels(tmp_path: Path) -> None:
+    samples = [
+        DatasetSample("s1", "custom", "Q1", "C1", "A1", Verdict.SUPPORTED, 0, "test"),
+        DatasetSample("s2", "custom", "Q2", "C2", "A2", Verdict.CONTRADICTED, 1, "test"),
+        DatasetSample("s3", "custom", "Q3", "C3", "A3", Verdict.NOT_SUPPORTED, 1, "test"),
+        DatasetSample("s4", "custom", "Q4", "C4", "A4", Verdict.SUPPORTED, 0, "test"),
+    ]
+    preds = [
+        MethodResult("factscore", "FactScore", MethodStatus.COMPLETED, Verdict.SUPPORTED, 0.1, 0.9),
+        MethodResult("factscore", "FactScore", MethodStatus.COMPLETED, Verdict.CONTRADICTED, 0.85, 0.15),
+        MethodResult("factscore", "FactScore", MethodStatus.COMPLETED, Verdict.NOT_SUPPORTED, 0.70, 0.30),
+        MethodResult("factscore", "FactScore", MethodStatus.COMPLETED, Verdict.SUPPORTED, 0.2, 0.8),
+    ]
+
+    eval_engine = EvaluationEngine(threshold=0.5)
+    ans_metrics = eval_engine.evaluate_answer_level("factscore", samples, preds)
+    assert ans_metrics.precision == 1.0
+    assert ans_metrics.recall == 1.0
+    assert ans_metrics.f1_score == 1.0
+    assert ans_metrics.roc_auc == 1.0
+    assert ans_metrics.confusion_matrix == [[2, 0], [0, 2]]
+
+    claim_preds = [
+        ClaimResult(1, "c1", Verdict.SUPPORTED, 0.1, 0.9, 0.9),
+        ClaimResult(2, "c2", Verdict.CONTRADICTED, 0.9, 0.1, 0.9),
+    ]
+    claim_metrics = eval_engine.evaluate_claim_level("factscore", [0, 1], claim_preds)
+    assert claim_metrics.accuracy == 1.0
+
+    csv_path = eval_engine.export_metrics_csv([ans_metrics], tmp_path / "metrics.csv")
+    json_path = eval_engine.export_metrics_json([ans_metrics], tmp_path / "metrics.json")
+    assert csv_path.exists() and json_path.exists()
+
+
+def test_common_subset_can_require_all_five_methods() -> None:
+    sample = DatasetSample("s1", "halueval", "Q", "Context", "Answer", Verdict.SUPPORTED, 0, "test")
+    completed = MethodResult("factscore", "FactScore", MethodStatus.COMPLETED, Verdict.SUPPORTED, 0.1, 0.9)
+    not_ready = MethodResult("hhem", "HHEM", MethodStatus.NOT_READY, Verdict.UNCERTAIN, None, None)
+    predictions = {
+        "factscore": [completed],
+        "selfcheckgpt": [completed],
+        "hhem": [not_ready],
+        "llm_judge": [completed],
+        "nli": [completed],
+    }
+
+    metrics = EvaluationEngine().compare_methods_common_subset(
+        [sample], predictions, required_methods=["factscore", "selfcheckgpt", "hhem", "llm_judge", "nli"]
+    )
+
+    # A not-ready method must not silently disappear from the five-method intersection.
+    assert len(metrics) == 5
+    assert {m.method_name for m in metrics} == set(predictions)
+    assert all(m.evaluated_samples == 0 for m in metrics)
+    assert all(m.f1_score is None for m in metrics)
+    assert all(any("tất cả phương pháp bắt buộc" in note for note in m.notes) for m in metrics)

@@ -1,0 +1,28 @@
+# Core Scientific & ML
+numpy>=1.26.0
+pandas>=2.2.0
+scikit-learn>=1.4.0
+scipy>=1.12.0
+PyYAML>=6.0.1
+python-dotenv>=1.0.1
+
+# Deep Learning & NLP (CPU or CUDA)
+torch>=2.2.0
+transformers>=4.49.0,<5.0.0
+sentence-transformers>=3.0.0
+accelerate>=0.33.0
+peft>=0.12.0
+huggingface-hub>=0.24.0
+
+# Streamlit Dashboard & Visualization
+streamlit>=1.38.0
+plotly>=5.22.0
+
+# HTTP Client for API Providers & Dataset Download
+requests>=2.31.0
+
+# Testing
+pytest>=8.2.0
+
+# Image support for HallusionBench / Qwen2.5-VL
+Pillow>=10.0.0

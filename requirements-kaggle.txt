@@ -1,0 +1,17 @@
+# Kaggle GPU Environment Requirements
+# Cai dat trong Kaggle Notebook khi can bo sung thu vien
+
+transformers>=4.49.0,<5.0.0
+accelerate>=0.33.0
+peft>=0.12.0
+bitsandbytes>=0.43.0
+datasets>=2.20.0
+sentence-transformers>=3.0.0
+scikit-learn>=1.4.0
+plotly>=5.22.0
+evaluate>=0.4.2
+huggingface-hub>=0.24.0
+PyYAML>=6.0.1
+tqdm>=4.66.0
+
+Pillow>=10.0.0
