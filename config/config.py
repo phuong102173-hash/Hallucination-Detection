@@ -57,6 +57,14 @@ class AppConfig:
         instance = cls(project_root=PROJECT_ROOT, settings=data)
         instance._apply_env_overrides()
         instance.ensure_directories()
+        hf_home = os.getenv("HF_HOME")
+        if hf_home:
+            hf_path = Path(hf_home).expanduser()
+            if not hf_path.is_absolute():
+                hf_path = instance.resolve_path(hf_path)
+            os.environ["HF_HOME"] = str(hf_path)
+        else:
+            os.environ["HF_HOME"] = str(instance.cache_dir)
         return instance
 
     def _apply_env_overrides(self) -> None:
@@ -98,6 +106,10 @@ class AppConfig:
         if os.getenv("LLM_TIMEOUT_SECONDS"):
             det_cfg.setdefault("llm_judge", {})["timeout_seconds"] = int(
                 os.getenv("LLM_TIMEOUT_SECONDS", "60")
+            )
+        if os.getenv("LLM_JUDGE_PROMPT_PATH") is not None:
+            det_cfg.setdefault("llm_judge", {})["system_prompt_path"] = os.getenv(
+                "LLM_JUDGE_PROMPT_PATH", ""
             )
         if os.getenv("HALLUCINATION_THRESHOLD"):
             det_cfg["hallucination_threshold"] = float(
