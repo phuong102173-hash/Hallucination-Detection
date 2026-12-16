@@ -1,4 +1,4 @@
-"""Main Streamlit application entrypoint for LLM Hallucination Detection System."""
+"""Main Streamlit application entrypoint for HalluciGuard."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from src.ui.pages import (
 from src.ui.styles import APP_CSS
 
 st.set_page_config(
-    page_title="LLM Hallucination Detection System",
+    page_title="HalluciGuard | Phát hiện Hallucination",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -57,24 +57,25 @@ def main() -> None:
     config, model_mgr, engine, dataset_mgr, db_mgr = _get_services()
 
     with st.sidebar:
-        st.header("Hallucination Detection")
-        st.caption("Output LLM-as-a-Judge + FactScore")
+        st.header("HalluciGuard")
+        st.caption("Phân tích bằng 5 phương pháp phát hiện Hallucination")
         page = st.radio(
-            "Điều hướng trang",
+            "Điều hướng",
             [
-                "1. Dashboard",
-                "2. Hallucination Detector",
-                "3. Method Comparison",
-                "4. Dataset Management",
-                "5. Model Management",
-                "6. Evaluation",
-                "7. History",
+                "1. Tổng quan",
+                "2. Phát hiện Hallucination",
+                "3. So sánh phương pháp",
+                "4. Quản lý dữ liệu",
+                "5. Quản lý mô hình",
+                "6. Đánh giá",
+                "7. Lịch sử",
             ],
         )
         st.divider()
         st.caption(f"Thiết bị: `{model_mgr.resolve_device().upper()}`")
-        loaded_count = sum(1 for m in model_mgr.list_models() if m["status"] == "loaded")
-        st.caption(f"Mô hình đã tải: `{loaded_count}/4`")
+        model_records = model_mgr.list_models()
+        loaded_count = sum(1 for model in model_records if model["status"] == "loaded")
+        st.caption(f"Mô hình đã tải: `{loaded_count}/{len(model_records)}`")
 
     if page.startswith("1."):
         render_dashboard_page(db_mgr)
