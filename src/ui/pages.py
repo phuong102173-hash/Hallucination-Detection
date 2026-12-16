@@ -566,43 +566,177 @@ def render_evaluation_page(
 
     with tab_kaggle:
         st.markdown(
-            "Tải lên tệp JSON/JSONL chứa danh sách bản ghi với các trường: "
-            "`method_name`, `y_true` (0/1), `y_pred` (0/1, tùy chọn nếu có score) và `hallucination_score` (tùy chọn)."
+            "Tải lên **kaggle_predictions.jsonl** để tính lại chỉ số theo từng benchmark/phương pháp, "
+            "hoặc **kaggle_eval_summary.json / .csv** để xem báo cáo đã tính trên Kaggle."
         )
-        pred_file = st.file_uploader("Tải lên tệp dự đoán từ Kaggle", type=["json", "jsonl"])
-        if pred_file is not None and st.button("Tính chỉ số từ kết quả Kaggle"):
-            raw_text = pred_file.getvalue().decode("utf-8")
-            records = (
-                [json.loads(line) for line in raw_text.splitlines() if line.strip()]
-                if pred_file.name.endswith(".jsonl")
-                else json.loads(raw_text)
-            )
-            grouped: Dict[str, List[Dict[str, Any]]] = {}
-            for r in records:
-                m_name = str(r.get("method_name", "unknown"))
-                grouped.setdefault(m_name, []).append(r)
+        pred_file = st.file_uploader(
+            "Tệp kết quả từ Kaggle",
+            type=["json", "jsonl", "csv"],
+            key="kaggle_eval_upload",
+        )
 
-            metrics_list = []
-            for m_name, items in grouped.items():
-                y_true = [int(x["y_true"]) for x in items if x.get("y_true") in (0, 1)]
-                y_scores = [float(x["hallucination_score"]) for x in items if x.get("hallucination_score") is not None]
-                y_pred = [
-                    int(x["y_pred"])
-                    if "y_pred" in x and x["y_pred"] in (0, 1)
-                    else (1 if float(x["hallucination_score"]) >= threshold else 0)
-                    for x in items
-                ]
-                met = eval_engine.compute_binary_metrics(
-                    method_name=m_name,
-                    level=eval_level,
-                    y_true=y_true,
-                    y_pred=y_pred[: len(y_true)],
-                    y_scores=y_scores if len(y_scores) == len(y_true) else None,
-                    total_samples=len(items),
+        if pred_file is not None and st.button("Import kết quả Kaggle", type="primary"):
+            try:
+                suffix = Path(pred_file.name).suffix.lower()
+                if suffix == ".csv":
+                    raw_records = pd.read_csv(pred_file).where(pd.notna(pd.read_csv(pred_file)), None).to_dict("records")
+                elif suffix == ".jsonl":
+                    raw_text = pred_file.getvalue().decode("utf-8")
+                    raw_records = [json.loads(line) for line in raw_text.splitlines() if line.strip()]
+                else:
+                    payload = json.loads(pred_file.getvalue().decode("utf-8"))
+                    if isinstance(payload, dict):
+                        raw_records = payload.get("results", payload.get("predictions", [payload]))
+                    else:
+                        raw_records = payload
+
+                if not isinstance(raw_records, list) or not raw_records:
+                    raise ValueError("Tệp không chứa danh sách bản ghi hợp lệ.")
+
+                # Notebook 04's kaggle_eval_summary contains metrics already computed on Kaggle.
+                is_summary = all(
+                    isinstance(row, dict)
+                    and "method_name" in row
+                    and "evaluation_status" in row
+                    and "f1_score" in row
+                    and "y_true" not in row
+                    for row in raw_records
                 )
-                metrics_list.append(met)
-                db.save_evaluation_run(run_name, pred_file.name, eval_level, m_name, met.to_dict())
-            st.session_state["latest_eval_metrics"] = metrics_list
+
+                imported_metrics: List[EvaluationMetrics] = []
+                if is_summary:
+                    import math
+
+                    for row in raw_records:
+                        values = dict(row)
+                        for key in ("methods_included", "positive_verdicts", "skip_reasons", "confusion_matrix"):
+                            value = values.get(key)
+                            if isinstance(value, str) and value.strip():
+                                try:
+                                    values[key] = json.loads(value)
+                                except json.JSONDecodeError:
+                                    pass
+                        notes = values.get("notes", [])
+                        values["notes"] = (
+                            [part.strip() for part in notes.split(";") if part.strip()]
+                            if isinstance(notes, str)
+                            else (notes or [])
+                        )
+                        for key, value in list(values.items()):
+                            if isinstance(value, float) and math.isnan(value):
+                                values[key] = None
+                        allowed = EvaluationMetrics.__dataclass_fields__.keys()
+                        values = {key: value for key, value in values.items() if key in allowed}
+                        imported_metrics.append(EvaluationMetrics(**values))
+
+                    st.session_state["latest_eval_metrics"] = imported_metrics
+                    for metric in imported_metrics:
+                        db.save_evaluation_run(
+                            run_name,
+                            f"{pred_file.name}:{metric.benchmark or 'benchmark'}",
+                            metric.level,
+                            metric.method_name,
+                            metric.to_dict(),
+                        )
+                    st.success(f"Đã nhập {len(imported_metrics)} dòng metric từ báo cáo Kaggle.")
+
+                else:
+                    # Notebook 04 exports one row per sample, benchmark and method.
+                    # Keep benchmarks separate and count skipped/error rows in the denominator.
+                    grouped: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
+                    for row in raw_records:
+                        if not isinstance(row, dict) or "method_name" not in row:
+                            continue
+                        benchmark = str(row.get("benchmark") or "kaggle_import")
+                        method_name = str(row.get("method_name") or "unknown")
+                        grouped.setdefault((benchmark, method_name), []).append(row)
+
+                    if not grouped:
+                        raise ValueError("Không tìm thấy các trường method_name trong tệp dự đoán.")
+
+                    for (benchmark, method_name), items in sorted(grouped.items()):
+                        y_true: List[int] = []
+                        y_pred: List[int] = []
+                        y_scores: List[float] = []
+                        all_have_scores = True
+                        skip_reasons: Dict[str, int] = {}
+
+                        def bump(reason: str) -> None:
+                            skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+
+                        for item in items:
+                            status = str(item.get("status") or "completed").lower()
+                            if status != "completed":
+                                bump(f"prediction_{status}")
+                                continue
+
+                            raw_true = item.get("y_true")
+                            try:
+                                if raw_true is None or pd.isna(raw_true) or int(raw_true) not in (0, 1):
+                                    bump("missing_ground_truth")
+                                    continue
+                                true_value = int(raw_true)
+                            except (TypeError, ValueError):
+                                bump("invalid_ground_truth")
+                                continue
+
+                            score_value = item.get("hallucination_score")
+                            score = None
+                            try:
+                                if score_value is not None and not pd.isna(score_value):
+                                    score = float(score_value)
+                                    if not 0.0 <= score <= 1.0:
+                                        score = None
+                            except (TypeError, ValueError):
+                                score = None
+
+                            if score is not None:
+                                predicted_value = 1 if score >= threshold else 0
+                                y_scores.append(score)
+                            else:
+                                verdict = str(item.get("verdict") or "").strip()
+                                if verdict == Verdict.SUPPORTED.value:
+                                    predicted_value = 0
+                                elif verdict in {Verdict.CONTRADICTED.value, Verdict.NOT_SUPPORTED.value}:
+                                    predicted_value = 1
+                                else:
+                                    bump("missing_score_or_uncertain_verdict")
+                                    all_have_scores = False
+                                    continue
+                                all_have_scores = False
+
+                            y_true.append(true_value)
+                            y_pred.append(predicted_value)
+
+                        metric = eval_engine.compute_binary_metrics(
+                            method_name=method_name,
+                            level=eval_level,
+                            y_true=y_true,
+                            y_pred=y_pred,
+                            y_scores=y_scores if all_have_scores and len(y_scores) == len(y_true) else None,
+                            total_samples=len(items),
+                            skip_reasons=skip_reasons,
+                        )
+                        metric.benchmark = benchmark
+                        metric.comparison_scope = "all_available"
+                        metric.methods_included = [method_name]
+                        imported_metrics.append(metric)
+                        db.save_evaluation_run(
+                            run_name,
+                            f"{pred_file.name}:{benchmark}",
+                            eval_level,
+                            method_name,
+                            metric.to_dict(),
+                        )
+
+                    st.session_state["latest_eval_metrics"] = imported_metrics
+                    st.success(
+                        f"Đã nhập kết quả cho {len(imported_metrics)} nhóm benchmark/phương pháp. "
+                        "Các mẫu pending, lỗi hoặc thiếu nhãn được thống kê là skipped."
+                    )
+
+            except Exception as exc:
+                st.error(f"Không thể nhập kết quả Kaggle: {exc}")
 
     metrics_list: List[EvaluationMetrics] | None = st.session_state.get("latest_eval_metrics")
     if metrics_list:
