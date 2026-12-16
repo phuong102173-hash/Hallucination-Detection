@@ -233,23 +233,40 @@ class DatabaseManager:
             return cur.rowcount
 
     def get_dashboard_stats(self) -> Dict[str, Any]:
-        """Compute aggregate statistics for the Streamlit Dashboard."""
+        """Compute dashboard aggregates without multiplying claims by detector count."""
         with self._connect() as conn:
-            total_analyses = conn.execute("SELECT COUNT(*) FROM analyses").fetchone()[0]
-            total_claims = conn.execute("SELECT COUNT(*) FROM claim_results").fetchone()[0]
+            total_analyses = int(
+                conn.execute("SELECT COUNT(*) FROM analyses").fetchone()[0]
+            )
+            # analyses.total_claims is recorded once per answer; claim_results contains
+            # one row per detector and therefore must not be summed as unique claims.
+            total_claims = int(
+                conn.execute("SELECT COALESCE(SUM(total_claims), 0) FROM analyses").fetchone()[0]
+            )
+            total_claim_checks = int(
+                conn.execute("SELECT COUNT(*) FROM claim_results").fetchone()[0]
+            )
 
             verdict_rows = conn.execute(
                 "SELECT consensus_verdict, COUNT(*) AS cnt FROM analyses GROUP BY consensus_verdict"
             ).fetchall()
-            verdict_counts = {r["consensus_verdict"]: r["cnt"] for r in verdict_rows}
+            verdict_counts = {r["consensus_verdict"]: int(r["cnt"]) for r in verdict_rows}
 
+            # Uncertain answers are reported separately and excluded from the
+            # denominator of factual / hallucination rates.
             supported_count = verdict_counts.get(Verdict.SUPPORTED.value, 0)
-            hallucinated_count = (
-                verdict_counts.get(Verdict.CONTRADICTED.value, 0)
-                + verdict_counts.get(Verdict.NOT_SUPPORTED.value, 0)
+            contradicted_count = verdict_counts.get(Verdict.CONTRADICTED.value, 0)
+            not_supported_count = verdict_counts.get(Verdict.NOT_SUPPORTED.value, 0)
+            uncertain_count = verdict_counts.get(Verdict.UNCERTAIN.value, 0)
+            hallucinated_count = contradicted_count + not_supported_count
+            evaluated_analyses = supported_count + hallucinated_count
+            hallucination_rate = (
+                hallucinated_count / evaluated_analyses if evaluated_analyses else None
             )
-            hallucination_rate = (hallucinated_count / total_analyses) if total_analyses else 0.0
-            supported_rate = (supported_count / total_analyses) if total_analyses else 0.0
+            supported_rate = (
+                supported_count / evaluated_analyses if evaluated_analyses else None
+            )
+            uncertain_rate = uncertain_count / total_analyses if total_analyses else None
 
             method_rows = conn.execute(
                 """
@@ -258,11 +275,19 @@ class DatabaseManager:
                     display_name,
                     COUNT(*) AS run_count,
                     SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
+                    SUM(CASE WHEN status = 'not_ready' THEN 1 ELSE 0 END) AS not_ready_count,
+                    SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error_count,
+                    SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END) AS disabled_count,
+                    ROUND(
+                        1.0 * SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END)
+                        / NULLIF(COUNT(*), 0), 4
+                    ) AS completion_rate,
                     AVG(CASE WHEN status = 'completed' THEN hallucination_score END) AS avg_hallucination_score,
                     AVG(CASE WHEN status = 'completed' THEN support_score END) AS avg_support_score,
                     AVG(CASE WHEN status = 'completed' THEN latency_ms END) AS avg_latency_ms
                 FROM method_results
                 GROUP BY method_name, display_name
+                ORDER BY method_name
                 """
             ).fetchall()
 
@@ -270,14 +295,43 @@ class DatabaseManager:
                 "SELECT verdict, COUNT(*) AS cnt FROM claim_results GROUP BY verdict"
             ).fetchall()
 
+            daily_trend_rows = conn.execute(
+                """
+                SELECT
+                    date(created_at) AS analysis_date,
+                    COUNT(*) AS analysis_count
+                FROM analyses
+                WHERE date(created_at) >= date('now', '-29 days')
+                GROUP BY date(created_at)
+                ORDER BY analysis_date
+                """
+            ).fetchall()
+
+            recent_rows = conn.execute(
+                """
+                SELECT id, created_at, consensus_verdict, consensus_score,
+                       total_claims, question
+                FROM analyses
+                ORDER BY created_at DESC
+                LIMIT 10
+                """
+            ).fetchall()
+
         return {
             "total_analyses": total_analyses,
             "total_claims": total_claims,
-            "hallucination_rate": round(hallucination_rate, 4),
-            "supported_rate": round(supported_rate, 4),
+            "total_claim_checks": total_claim_checks,
+            "evaluated_analyses": evaluated_analyses,
+            "uncertain_count": uncertain_count,
+            "uncertain_rate": round(uncertain_rate, 4) if uncertain_rate is not None else None,
+            "hallucination_rate": round(hallucination_rate, 4) if hallucination_rate is not None else None,
+            "supported_rate": round(supported_rate, 4) if supported_rate is not None else None,
             "verdict_counts": verdict_counts,
-            "claim_verdict_counts": {r["verdict"]: r["cnt"] for r in claim_verdict_rows},
+            "claim_verdict_counts": {r["verdict"]: int(r["cnt"]) for r in claim_verdict_rows},
             "method_stats": [dict(r) for r in method_rows],
+            "daily_trend": [dict(r) for r in daily_trend_rows],
+            "recent_analyses": [dict(r) for r in recent_rows],
+            "latest_evaluations": self.list_evaluation_runs(limit=10),
         }
 
     def save_evaluation_run(
