@@ -195,6 +195,31 @@ class ModelManager:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+    def _resolve_model_source(self, rec: ModelRecord, local_files_only: bool) -> str:
+        """Use a local snapshot or download the pre-trained model into its configured folder."""
+        if rec.has_local_files():
+            return str(rec.local_path)
+
+        if local_files_only:
+            # Transformers may still resolve this identifier from its shared HF cache.
+            return rec.model_id
+
+        if not _package_available("huggingface_hub"):
+            raise ImportError(
+                "Chưa cài huggingface-hub. Hãy chạy: pip install -r requirements.txt"
+            )
+
+        from huggingface_hub import snapshot_download
+
+        rec.local_path.mkdir(parents=True, exist_ok=True)
+        logger.info("Downloading pre-trained model %s into %s", rec.model_id, rec.local_path)
+        downloaded_path = snapshot_download(
+            repo_id=rec.model_id,
+            local_dir=str(rec.local_path),
+            local_files_only=False,
+        )
+        return str(downloaded_path or rec.local_path)
+
     def load_model(self, key: str, local_files_only: Optional[bool] = None) -> ModelRecord:
         """Load a model from local_path or Hugging Face Hub into memory."""
         rec = self.get_record(key)
@@ -208,9 +233,8 @@ class ModelManager:
             if local_files_only is None
             else local_files_only
         )
-        source = str(rec.local_path) if rec.has_local_files() else rec.model_id
-
         try:
+            source = self._resolve_model_source(rec, use_local_only)
             if rec.model_type == "embedding":
                 if not _package_available("sentence_transformers"):
                     raise ImportError("Thư viện 'sentence-transformers' chưa được cài đặt.")
