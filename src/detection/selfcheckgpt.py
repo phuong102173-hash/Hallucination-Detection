@@ -61,17 +61,48 @@ class SelfCheckGPTDetector(BaseDetector):
 
     def check_readiness(self) -> ReadinessStatus:
         provider = self._get_provider()
-        available, reason = provider.is_available()
+        provider_available, provider_reason = provider.is_available()
+        similarity_backend = self._active_similarity_backend()
+        require_neural = bool(
+            self.config.get("detection.selfcheckgpt.require_neural_backend", True)
+        )
+        neural_available = similarity_backend in {"nli_consistency", "embedding_consistency"}
+        if require_neural and not neural_available:
+            return ReadinessStatus(
+                method_name=self.method_name,
+                is_ready=False,
+                reason=(
+                    "SelfCheckGPT cần mô hình NLI hoặc Embedding đã tải để so sánh ngữ nghĩa. "
+                    "Không sử dụng lexical fallback khi chế độ neural bắt buộc đang bật."
+                ),
+                model_id=similarity_backend,
+                device=self.model_manager.resolve_device(),
+                details={
+                    "provider_ready": provider_available,
+                    "provider_name": provider.provider_name,
+                    "similarity_backend": similarity_backend,
+                },
+            )
+
         return ReadinessStatus(
             method_name=self.method_name,
-            is_ready=True,  # Request-level check validates provider OR pre-supplied reference_samples
-            reason=reason if available else (
-                "SelfCheckGPT sẵn sàng nếu người dùng cung cấp sẵn reference_samples; "
-                "để tự sinh mẫu mới cần cấu hình LLM provider."
+            is_ready=True,
+            reason=(
+                f"SelfCheckGPT dùng backend {similarity_backend}; "
+                + (
+                    f"LLM provider {provider.provider_name} sẵn sàng để tự sinh mẫu."
+                    if provider_available
+                    else "Có thể cung cấp sẵn reference_samples; tự sinh mẫu cần cấu hình LLM provider. " + provider_reason
+                )
             ),
             model_id=provider.provider_name,
             device=self.model_manager.resolve_device(),
-            details={"provider_ready": available, "provider_name": provider.provider_name},
+            details={
+                "provider_ready": provider_available,
+                "provider_name": provider.provider_name,
+                "similarity_backend": similarity_backend,
+                "is_fallback": similarity_backend == "lexical_fallback",
+            },
         )
 
     def _run_detection(self, request: DetectionRequest) -> MethodResult:
@@ -209,18 +240,27 @@ class SelfCheckGPTDetector(BaseDetector):
         )
 
     def _active_similarity_backend(self) -> str:
-        req = str(self.config.get("detection.selfcheckgpt.similarity_backend", "auto")).lower()
-        if req == "auto":
+        requested = str(self.config.get("detection.selfcheckgpt.similarity_backend", "auto")).lower()
+        require_neural = bool(
+            self.config.get("detection.selfcheckgpt.require_neural_backend", True)
+        )
+        if requested == "auto":
             if self.model_manager.is_loaded("nli"):
                 return "nli_consistency"
             if self.model_manager.is_loaded("embedding"):
                 return "embedding_consistency"
-            return "lexical_fallback"
-        if req == "nli" and self.model_manager.is_loaded("nli"):
-            return "nli_consistency"
-        if req == "embedding" and self.model_manager.is_loaded("embedding"):
-            return "embedding_consistency"
-        return "lexical_fallback"
+            return "neural_unavailable" if require_neural else "lexical_fallback"
+        if requested == "nli":
+            if self.model_manager.is_loaded("nli"):
+                return "nli_consistency"
+            return "neural_unavailable" if require_neural else "lexical_fallback"
+        if requested == "embedding":
+            if self.model_manager.is_loaded("embedding"):
+                return "embedding_consistency"
+            return "neural_unavailable" if require_neural else "lexical_fallback"
+        if requested in {"tfidf", "lexical", "lexical_fallback"}:
+            return "neural_unavailable" if require_neural else "lexical_fallback"
+        return "neural_unavailable"
 
     def _score_claim_consistency(
         self,
