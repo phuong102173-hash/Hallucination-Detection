@@ -38,9 +38,19 @@ class ModelRecord:
     tokenizer: Any = field(default=None, repr=False)
 
     def has_local_files(self) -> bool:
-        if self.local_path.exists() and any(self.local_path.iterdir()):
-            return True
-        return False
+        if not self.local_path.is_dir():
+            return False
+        # Ignore download metadata folders; require actual model configuration or weights.
+        expected_files = {
+            "config.json",
+            "modules.json",
+            "sentence_bert_config.json",
+            "model.safetensors",
+            "pytorch_model.bin",
+            "model.safetensors.index.json",
+            "pytorch_model.bin.index.json",
+        }
+        return any((self.local_path / filename).is_file() for filename in expected_files)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
