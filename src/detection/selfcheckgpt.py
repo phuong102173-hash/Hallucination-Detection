@@ -260,7 +260,7 @@ class SelfCheckGPTDetector(BaseDetector):
             return "neural_unavailable" if require_neural else "lexical_fallback"
         if requested in {"tfidf", "lexical", "lexical_fallback"}:
             return "neural_unavailable" if require_neural else "lexical_fallback"
-        return "neural_unavailable"
+        return "neural_unavailable" if require_neural else "lexical_fallback"
 
     def _score_claim_consistency(
         self,
