@@ -212,4 +212,7 @@ def test_model_manager_ignores_download_metadata_without_model_files(tmp_path) -
     assert rec.has_local_files() is False
 
     (rec.local_path / "config.json").write_text("{}", encoding="utf-8")
+    assert rec.has_local_files() is False
+
+    (rec.local_path / "model.safetensors").write_bytes(b"weights")
     assert rec.has_local_files() is True
