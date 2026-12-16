@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from config.config import AppConfig
@@ -89,6 +90,24 @@ class LLMJudgeDetector(BaseDetector):
         self.model_manager = model_manager or ModelManager(self.config)
         self._explicit_provider = llm_provider
 
+    def _load_system_prompt(self) -> tuple[str, str]:
+        """Load the configured Stage 2 prompt, or use the bundled baseline prompt."""
+        configured_path = str(
+            self.config.get("detection.llm_judge.system_prompt_path", "") or ""
+        ).strip()
+        if not configured_path:
+            return _SYSTEM_PROMPT, "bundled_baseline"
+
+        prompt_path = self.config.resolve_path(configured_path)
+        if not prompt_path.is_file():
+            raise FileNotFoundError(
+                f"Không tìm thấy prompt LLM Judge được cấu hình: {prompt_path}"
+            )
+        prompt = prompt_path.read_text(encoding="utf-8").strip()
+        if not prompt:
+            raise ValueError(f"Prompt LLM Judge đang rỗng: {prompt_path}")
+        return prompt, str(prompt_path)
+
     def _get_provider(self) -> BaseLLMProvider:
         if self._explicit_provider is not None:
             return self._explicit_provider
@@ -97,6 +116,17 @@ class LLMJudgeDetector(BaseDetector):
     def check_readiness(self) -> ReadinessStatus:
         provider = self._get_provider()
         available, reason = provider.is_available()
+        try:
+            _, prompt_source = self._load_system_prompt()
+        except Exception as exc:
+            return ReadinessStatus(
+                method_name=self.method_name,
+                is_ready=False,
+                reason=str(exc),
+                model_id=self.model_manager.get_record("qwen_judge").model_id,
+                device=self.model_manager.resolve_device(),
+                details={"provider": provider.provider_name, "prompt_error": str(exc)},
+            )
         model_id = (
             self.model_manager.get_record("qwen_judge").model_id
             if provider.provider_name in {"local_hf", "none"}
@@ -108,7 +138,7 @@ class LLMJudgeDetector(BaseDetector):
             reason=reason,
             model_id=model_id,
             device=self.model_manager.resolve_device(),
-            details={"provider": provider.provider_name},
+            details={"provider": provider.provider_name, "prompt_source": prompt_source},
         )
 
     def _run_detection(self, request: DetectionRequest) -> MethodResult:
@@ -121,10 +151,11 @@ class LLMJudgeDetector(BaseDetector):
         )
         max_tokens = int(self.config.get("models.qwen_judge.max_new_tokens", 1024))
         temperature = float(self.config.get("models.qwen_judge.temperature", 0.1))
+        system_prompt, prompt_source = self._load_system_prompt()
 
         raw_output = provider.generate(
             prompt=user_prompt,
-            system_prompt=_SYSTEM_PROMPT,
+            system_prompt=system_prompt,
             temperature=temperature,
             max_tokens=max_tokens,
         )
@@ -190,5 +221,9 @@ class LLMJudgeDetector(BaseDetector):
             explanation=str(payload.get("reasoning") or default_reason).strip(),
             evidence_summary=evidence_summary,
             model_id=provider.provider_name,
-            metadata={"raw_json": payload, "answer_level_only": len(claims) == 0},
+            metadata={
+                "raw_json": payload,
+                "answer_level_only": len(claims) == 0,
+                "prompt_source": prompt_source,
+            },
         )
