@@ -579,7 +579,7 @@ def render_evaluation_page(
             try:
                 suffix = Path(pred_file.name).suffix.lower()
                 if suffix == ".csv":
-                    raw_records = pd.read_csv(pred_file).where(pd.notna(pd.read_csv(pred_file)), None).to_dict("records")
+                    pred_df = pd.read_csv(pred_file)\n                    raw_records = pred_df.astype(object).where(pd.notna(pred_df), None).to_dict("records")
                 elif suffix == ".jsonl":
                     raw_text = pred_file.getvalue().decode("utf-8")
                     raw_records = [json.loads(line) for line in raw_text.splitlines() if line.strip()]
