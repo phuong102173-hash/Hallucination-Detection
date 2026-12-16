@@ -33,6 +33,8 @@ def test_evidence_retriever_ranks_relevant_passage_first() -> None:
 
 def test_factscore_distinguishes_supported_contradicted_not_supported() -> None:
     cfg = AppConfig.load()
+    # This test intentionally covers the approximate lexical fallback; production defaults require a neural verifier.
+    cfg.set("detection.factscore.require_neural_verifier", False)
     detector = FactScoreDetector(config=cfg, model_manager=ModelManager(cfg))
 
     # Supported case
