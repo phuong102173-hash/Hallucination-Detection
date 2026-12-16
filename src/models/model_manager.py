@@ -284,36 +284,27 @@ class ModelManager:
                     local_files_only=use_local_only,
                 )
             elif rec.model_type == "hhem":
-                if _package_available("sentence_transformers"):
-                    try:
-                        from sentence_transformers import CrossEncoder
+                if not _package_available("transformers"):
+                    raise ImportError("Thư viện 'transformers' chưa được cài đặt.")
 
-                        rec.instance = CrossEncoder(
-                            source,
-                            device=device,
-                            trust_remote_code=True,
-                            local_files_only=use_local_only,
-                        )
-                        rec.tokenizer = None
-                    except Exception:
-                        rec.instance = None
+                # HHEM-2.1-Open contains its own preprocessing/tokenizer logic.
+                # Load the custom sequence-classification model directly; do not
+                # wrap it in SentenceTransformer.CrossEncoder or AutoTokenizer.
+                from transformers import AutoModelForSequenceClassification
 
-                if rec.instance is None:
-                    if not _package_available("transformers"):
-                        raise ImportError("Thư viện 'transformers' chưa được cài đặt.")
-                    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+                rec.instance = AutoModelForSequenceClassification.from_pretrained(
+                    source,
+                    local_files_only=use_local_only,
+                    trust_remote_code=True,
+                ).to(device)
+                rec.instance.eval()
+                rec.tokenizer = None
 
-                    rec.tokenizer = AutoTokenizer.from_pretrained(
-                        source,
-                        local_files_only=use_local_only,
-                        trust_remote_code=True,
+                if not callable(getattr(rec.instance, "predict", None)):
+                    raise RuntimeError(
+                        "HHEM-2.1 không cung cấp phương thức predict(pairs). "
+                        "Hãy kiểm tra checkpoint và mã nguồn model đã tải."
                     )
-                    rec.instance = AutoModelForSequenceClassification.from_pretrained(
-                        source,
-                        local_files_only=use_local_only,
-                        trust_remote_code=True,
-                    ).to(device)
-                    rec.instance.eval()
             elif rec.model_type == "nli":
                 if not _package_available("transformers"):
                     raise ImportError("Thư viện 'transformers' chưa được cài đặt.")
