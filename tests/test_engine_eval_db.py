@@ -13,6 +13,8 @@ from src.schemas import ClaimResult, DatasetSample, DetectionRequest, MethodResu
 
 def test_detection_engine_enable_disable_and_db_persistence(tmp_path: Path) -> None:
     cfg = AppConfig.load()
+    # Exercise the lexical fallback deliberately in this isolated unit test.
+    cfg.set("detection.factscore.require_neural_verifier", False)
     db_path = tmp_path / "test_history.db"
     cfg.set("paths.db_path", str(db_path))
 
