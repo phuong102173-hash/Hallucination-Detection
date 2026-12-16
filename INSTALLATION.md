@@ -46,7 +46,7 @@ Chỉnh sửa `.env` nếu cần:
   ```env
   LLM_PROVIDER=openai_compatible
   LLM_API_BASE=http://localhost:11434/v1
-  LLM_API_MODEL=Qwen/Qwen2.5-7B-Instruct
+  LLM_API_MODEL=qwen2.5:7b  # dùng đúng tên model đang chạy trong Ollama
   LLM_API_KEY=your_key_if_needed
   ```
 
