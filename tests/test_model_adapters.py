@@ -153,3 +153,33 @@ def test_openai_compatible_provider_http_mock() -> None:
         out = provider.generate("test prompt")
         assert out == "hello judge"
         post_mock.assert_called_once()
+
+def test_llm_judge_loads_prompt_from_configured_file(tmp_path) -> None:
+    cfg = AppConfig.load()
+    mgr = ModelManager(cfg)
+    prompt_file = tmp_path / "judge_prompt_v5_3.txt"
+    expected_prompt = "Test judge system prompt with strict context grounding."
+    prompt_file.write_text(expected_prompt, encoding="utf-8")
+    cfg.set("detection.llm_judge.system_prompt_path", str(prompt_file))
+
+    class _CaptureProvider(BaseLLMProvider):
+        provider_name = "capture_provider"
+
+        def __init__(self) -> None:
+            self.system_prompt = ""
+
+        def is_available(self) -> tuple[bool, str]:
+            return True, "ready"
+
+        def generate(self, prompt: str, system_prompt: str = "", temperature: float = 0.1, max_tokens: int = 1024) -> str:
+            self.system_prompt = system_prompt
+            return json.dumps({"overall_verdict": "Supported", "overall_hallucination_score": 0.0})
+
+    provider = _CaptureProvider()
+    detector = LLMJudgeDetector(cfg, mgr, llm_provider=provider)
+    result = detector.detect(
+        DetectionRequest("Q?", "Context supports the answer.", "The answer is supported.")
+    )
+    assert result.status == MethodStatus.COMPLETED
+    assert provider.system_prompt == expected_prompt
+    assert result.metadata["prompt_source"] == str(prompt_file)
