@@ -183,3 +183,33 @@ def test_llm_judge_loads_prompt_from_configured_file(tmp_path) -> None:
     assert result.status == MethodStatus.COMPLETED
     assert provider.system_prompt == expected_prompt
     assert result.metadata["prompt_source"] == str(prompt_file)
+
+def test_model_manager_downloads_pretrained_snapshot_to_configured_path(tmp_path) -> None:
+    cfg = AppConfig.load()
+    mgr = ModelManager(cfg)
+    rec = mgr.get_record("nli")
+    rec.local_path = tmp_path / "deberta_nli"
+
+    with patch("huggingface_hub.snapshot_download", return_value=str(rec.local_path)) as download:
+        source = mgr._resolve_model_source(rec, local_files_only=False)
+
+    assert source == str(rec.local_path)
+    download.assert_called_once_with(
+        repo_id=rec.model_id,
+        local_dir=str(rec.local_path),
+        local_files_only=False,
+    )
+
+
+def test_model_manager_ignores_download_metadata_without_model_files(tmp_path) -> None:
+    cfg = AppConfig.load()
+    mgr = ModelManager(cfg)
+    rec = mgr.get_record("nli")
+    rec.local_path = tmp_path / "deberta_nli"
+    metadata_dir = rec.local_path / ".cache" / "huggingface"
+    metadata_dir.mkdir(parents=True)
+    (metadata_dir / "metadata.json").write_text("{}", encoding="utf-8")
+    assert rec.has_local_files() is False
+
+    (rec.local_path / "config.json").write_text("{}", encoding="utf-8")
+    assert rec.has_local_files() is True
