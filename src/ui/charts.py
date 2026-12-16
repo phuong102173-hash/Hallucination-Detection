@@ -16,11 +16,16 @@ except ImportError:
 
 
 def render_verdict_pie(st_module: Any, verdict_counts: Dict[str, int], title: str) -> None:
-    if not verdict_counts:
+    verdict_order = ["Supported", "Contradicted", "Not Supported", "Uncertain"]
+    total = sum(int(verdict_counts.get(label, 0) or 0) for label in verdict_order)
+    if total == 0:
         st_module.info("Chưa có dữ liệu phân bố nhãn.")
         return
+
+    # Keep all four classes visible, including classes with zero observations.
     df = pd.DataFrame(
-        [{"Verdict": k, "Count": v} for k, v in verdict_counts.items()]
+        [{"Verdict": label, "Count": int(verdict_counts.get(label, 0) or 0)}
+         for label in verdict_order]
     )
     if PLOTLY_AVAILABLE:
         color_map = {
@@ -36,6 +41,7 @@ def render_verdict_pie(st_module: Any, verdict_counts: Dict[str, int], title: st
             title=title,
             hole=0.42,
             color="Verdict",
+            category_orders={"Verdict": verdict_order},
             color_discrete_map=color_map,
         )
         fig.update_layout(margin=dict(t=45, b=20, l=20, r=20), height=340)
