@@ -229,7 +229,7 @@ class ModelManager:
             if bool(self.config.get("models.qwen_judge.load_in_4bit", False)) and not _package_available("bitsandbytes"):
                 raise ImportError("Đã bật Qwen 4-bit nhưng chưa cài bitsandbytes.")
         if device == "cuda" and rec.model_type == "vlm":
-            if bool(self.config.get("models.qwen_vl.load_in_4bit", True)) and not _package_available("bitsandbytes"):
+            if bool(self.config.get("models.qwen_vl.load_in_4bit", False)) and not _package_available("bitsandbytes"):
                 raise ImportError("Đã bật Qwen-VL 4-bit nhưng chưa cài bitsandbytes.")
 
     def _resolve_model_source(self, rec: ModelRecord, local_files_only: bool) -> str:
