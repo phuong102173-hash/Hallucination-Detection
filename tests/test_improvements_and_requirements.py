@@ -201,6 +201,9 @@ def test_09_selfcheckgpt_stochastic_generation_and_fallback_metadata() -> None:
             return f"Sample response variant {len(recorded_temps)}: Paris is the capital of France."
 
     cfg = AppConfig.load()
+    # Test the optional fallback path explicitly; production mode requires neural similarity.
+    cfg.set("detection.selfcheckgpt.require_neural_backend", False)
+    cfg.set("detection.factscore.require_neural_verifier", False)
     cfg.set("detection.selfcheckgpt.num_samples", 4)
     detector = SelfCheckGPTDetector(cfg, ModelManager(cfg), llm_provider=_DiverseProvider())
     res = detector.detect(
