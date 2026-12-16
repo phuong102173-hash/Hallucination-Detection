@@ -16,7 +16,7 @@ paths:
   db_path: "results/hallucination_detection.db"
 
 models:
-  local_files_only: true
+  local_files_only: false
   qwen_judge:
     model_id: "Qwen/Qwen2.5-7B-Instruct"
     local_path: "models/cache/Qwen2.5-7B-Instruct"
@@ -52,7 +52,7 @@ detection:
   factscore:
     top_k_evidence: 3
     verifier_backend: "auto" # auto | nli | retrieval_lexical | llm
-    require_neural_verifier: false
+    require_neural_verifier: true
     support_threshold: 0.45
     contradiction_threshold: 0.50
   selfcheckgpt:
@@ -60,10 +60,12 @@ detection:
     temperature: 0.7
     similarity_backend: "auto" # auto | embedding | tfidf | nli
     inconsistency_threshold: 0.50
+    require_neural_backend: true
   hhem:
     hallucination_threshold: 0.50
   llm_judge:
-    provider: "none" # none | local_hf | openai_compatible
+    provider: "local_hf" # local_hf | openai_compatible | none
+    system_prompt_path: "" # Optional path to the final prompt exported from Stage 2
     api_base: "http://localhost:8000/v1"
     api_model: "Qwen/Qwen2.5-7B-Instruct"
     timeout_seconds: 60
