@@ -96,3 +96,18 @@ def test_selfcheckgpt_uses_llm_provider_when_available() -> None:
     res = detector.detect(req)
     assert res.status == MethodStatus.COMPLETED
     assert res.metadata["num_samples_used"] == 2
+
+def test_selfcheckgpt_does_not_use_lexical_fallback_when_neural_is_required() -> None:
+    cfg = AppConfig.load()
+    cfg.set("detection.llm_judge.provider", "none")
+    detector = SelfCheckGPTDetector(config=cfg, model_manager=ModelManager(cfg))
+    request = DetectionRequest(
+        question="What is the capital of Japan?",
+        context="",
+        answer="Tokyo is the capital of Japan.",
+        reference_samples=["Tokyo is Japan's capital."],
+    )
+    result = detector.detect(request)
+    assert result.status == MethodStatus.NOT_READY
+    assert result.hallucination_score is None
+    assert "lexical fallback" in result.explanation.lower()
