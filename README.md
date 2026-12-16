@@ -6,6 +6,12 @@ Hệ thống phát hiện hiện tượng **Hallucination** trong câu trả l�
 
 ---
 
+## Chế độ vận hành không cần huấn luyện
+
+HalluciGuard chạy bằng các mô hình **pre-trained** đã có sẵn. Người dùng không cần tự train hoặc fine-tune Qwen, HHEM, DeBERTa hay SentenceTransformer để sử dụng chức năng phát hiện. Ứng dụng tải trọng số từ Hugging Face vào các thư mục trong `models/cache/` khi người dùng chọn **Tải mô hình**. QLoRA trong Notebook 03 là tùy chọn nghiên cứu, không phải điều kiện để chạy ứng dụng.
+
+Mặc định, hệ thống yêu cầu backend neural cho FactScore và SelfCheckGPT. Khi thiếu mô hình cần thiết, phương pháp hiển thị `not_ready`, không ghi điểm giả và không tự động thay kết quả bằng so khớp từ vựng. Có thể chủ động bật fallback trong cấu hình dành cho thử nghiệm, nhưng kết quả phải được ghi nhãn là xấp xỉ.
+
 ## Tính năng chính
 
 1. **Phân biệt rõ 4 trạng thái kết luận (`Verdict`)**:
@@ -14,8 +20,8 @@ Hệ thống phát hiện hiện tượng **Hallucination** trong câu trả l�
    - `Not Supported`: Không tìm thấy bằng chứng hỗ trợ trong ngữ cảnh (không đánh đồng thiếu bằng chứng với sai sự thật).
    - `Uncertain`: Thông tin chưa đủ hoặc xác suất mơ hồ để kết luận.
 2. **5 Phương pháp phát hiện độc lập với interface thống nhất (`BaseDetector`)**:
-   - **FactScore** (`src/detection/factscore.py`): Phân tách atomic facts → truy xuất bằng chứng hybrid (BM25 + TF-IDF + tùy chọn SentenceTransformer) → xác minh từng fact (NLI/LLM đầy đủ hoặc chế độ `retrieval_lexical_fallback` được gắn nhãn rõ ràng) → tính factual precision.
-   - **SelfCheckGPT-style** (`src/detection/selfcheckgpt.py`): Sinh nhiều câu trả lời độc lập ở `temperature >= 0.2` (qua Qwen2.5-7B-Instruct hoặc API) hoặc nhận `reference_samples`; đo bất nhất bằng **NLI**, **SentenceTransformer** hoặc `lexical_fallback` (được đánh dấu gần đúng). Đây là triển khai theo hướng SelfCheckGPT, cần mô tả backend thực tế khi báo cáo.
+   - **FactScore** (`src/detection/factscore.py`): Phân tách atomic facts → truy xuất bằng chứng hybrid (BM25 + TF-IDF + tùy chọn SentenceTransformer) → xác minh từng fact bằng NLI hoặc LLM; neural verifier là bắt buộc theo cấu hình mặc định → tính factual precision.
+   - **SelfCheckGPT-style** (`src/detection/selfcheckgpt.py`): Sinh nhiều câu trả lời độc lập ở `temperature >= 0.2` (qua Qwen2.5-7B-Instruct hoặc API) hoặc nhận `reference_samples`; đo bất nhất bằng **NLI** hoặc **SentenceTransformer** theo cấu hình mặc định; lexical fallback chỉ dùng khi người vận hành chủ động cho phép. Đây là triển khai theo hướng SelfCheckGPT, cần mô tả backend thực tế khi báo cáo.
    - **HHEM-2.1** (`src/detection/hhem_detector.py`): Tích hợp `vectara/hallucination_evaluation_model` (ưu tiên `CrossEncoder` hoặc `AutoModelForSequenceClassification` với ánh xạ nhãn động từ `id2label`), truyền `(premise=evidence, hypothesis=answer/claim)`, `hallucination_score = 1 - consistency_score`. Model chủ yếu được huấn luyện cho tiếng Anh; cần nêu giới hạn khi dùng tiếng Việt.
    - **LLM-as-a-Judge** (`src/detection/llm_judge.py`): Tích hợp `Qwen/Qwen2.5-7B-Instruct` (4-bit / QLoRA hoặc OpenAI-compatible API), kiểm tra nghiêm ngặt theo `Context` (không dùng kiến thức ngoài ngữ cảnh để tự suy diễn), hỗ trợ JSON cả cấp answer-level và claim-level.
    - **NLI-based Detection** (`src/detection/nli_detector.py`): Sử dụng `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli`, ánh xạ động `id2label`, tách biệt `Neutral` (`Not Supported`) và `Contradiction` (`Contradicted`).
