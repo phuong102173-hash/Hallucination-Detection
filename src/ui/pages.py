@@ -480,6 +480,11 @@ def render_model_page(config: AppConfig, model_mgr: ModelManager, engine: Detect
     c2.metric("CUDA khả dụng", "Có" if caps["cuda_available"] else "Không (CPU)")
     c3.metric("Active Device", caps["active_device"].upper())
     c4.metric("Transformers", "Đã cài" if caps["transformers_installed"] else "Chưa cài")
+    if not caps["cuda_available"]:
+        st.warning(
+            "Hệ thống hiện đang dùng CPU. Qwen2.5-7B-Instruct có thể cần nhiều RAM và chạy chậm; "
+            "nếu máy không đủ tài nguyên, hãy cấu hình một LLM API tương thích OpenAI ở bên dưới."
+        )
 
     st.subheader("Cấu hình Thiết bị & Tùy chọn Tải")
     d_col1, d_col2 = st.columns(2)
