@@ -83,29 +83,34 @@ class FactScoreDetector(BaseDetector):
 
     def _active_backend(self) -> str:
         requested = str(self.config.get("detection.factscore.verifier_backend", "auto")).lower()
+        require_neural = bool(self.config.get("detection.factscore.require_neural_verifier", True))
         if requested == "auto":
             if self.model_manager.is_loaded("nli"):
                 return "nli"
             llm_ok, _ = self._get_llm_provider().is_available()
             if llm_ok:
                 return "llm"
-            return "retrieval_lexical_fallback"
+            return "nli" if require_neural else "retrieval_lexical_fallback"
         if requested == "retrieval_lexical":
             return "retrieval_lexical_fallback"
         return requested
 
     def check_readiness(self) -> ReadinessStatus:
-        require_neural = bool(self.config.get("detection.factscore.require_neural_verifier", False))
+        require_neural = bool(self.config.get("detection.factscore.require_neural_verifier", True))
         backend = self._active_backend()
 
-        if (require_neural or backend == "nli") and not self.model_manager.is_loaded("nli"):
+        if backend == "nli" and not self.model_manager.is_loaded("nli"):
             rec = self.model_manager.get_record("nli")
             return ReadinessStatus(
                 method_name=self.method_name,
                 is_ready=False,
-                reason=f"FactScore đang yêu cầu NLI verifier ({rec.model_id}) nhưng mô hình chưa được tải.",
+                reason=(
+                    f"FactScore cần mô hình NLI ({rec.model_id}) nhưng model chưa được tải. "
+                    "Hãy tải NLI trong trang Quản lý Mô hình."
+                ),
                 model_id=rec.model_id,
                 device=rec.device,
+                details={"verifier_backend": "nli", "is_fallback": False},
             )
 
         if backend == "llm":
@@ -114,21 +119,34 @@ class FactScoreDetector(BaseDetector):
                 return ReadinessStatus(
                     method_name=self.method_name,
                     is_ready=False,
-                    reason=f"FactScore đang yêu cầu LLM verifier nhưng chưa sẵn sàng: {llm_reason}",
+                    reason=f"FactScore cần LLM verifier nhưng chưa sẵn sàng: {llm_reason}",
                     model_id="llm",
                     device=self.model_manager.resolve_device(),
                 )
 
         is_fallback = backend == "retrieval_lexical_fallback"
+        if require_neural and is_fallback:
+            return ReadinessStatus(
+                method_name=self.method_name,
+                is_ready=False,
+                reason=(
+                    "FactScore đang bật chế độ bắt buộc neural verifier; "
+                    "retrieval-lexical fallback không được phép dùng làm kết quả AI."
+                ),
+                model_id="neural_verifier_required",
+                device=self.model_manager.resolve_device(),
+                details={"verifier_backend": backend, "is_fallback": True},
+            )
+
         model_id = (
             self.model_manager.get_record("nli").model_id
             if backend == "nli"
             else ("llm_verifier" if backend == "llm" else "retrieval-lexical-fallback")
         )
         mode_desc = (
-            "Chế độ fallback gần đúng (retrieval_lexical_fallback — không phải FactScore neural đầy đủ)"
+            "Chế độ retrieval-lexical fallback (không phải FactScore neural đầy đủ)"
             if is_fallback
-            else f"Chế độ đầy đủ (verifier={backend})"
+            else f"Chế độ xác minh bằng mô hình: {backend}"
         )
         return ReadinessStatus(
             method_name=self.method_name,
