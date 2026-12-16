@@ -1,6 +1,6 @@
-# Hướng dẫn Thực nghiệm và Huấn luyện trên Kaggle
+# Hướng dẫn Thực nghiệm và Đánh giá trên Kaggle (Tùy chọn)
 
-Tài liệu này hướng dẫn người dùng tự tải benchmark, chạy inference bằng GPU, fine-tuning QLoRA tùy chọn và đánh giá năm phương pháp. **Antigravity/Windows chỉ dùng để phát triển ứng dụng; toàn bộ inference/huấn luyện có GPU do người dùng tự chạy trên Kaggle.**
+Tài liệu này hướng dẫn tải benchmark, chạy inference bằng GPU và đánh giá năm phương pháp trên Kaggle. **Không bắt buộc huấn luyện hoặc fine-tune để sử dụng HalluciGuard:** ứng dụng Streamlit trên Windows có thể tải các mô hình pre-trained và chạy inference cục bộ, hoặc gọi một endpoint OpenAI-compatible. Notebook 03 (QLoRA) chỉ là thí nghiệm tùy chọn, không phải bước cài đặt/vận hành bắt buộc.
 
 ## 1. Chuẩn bị Kaggle
 
