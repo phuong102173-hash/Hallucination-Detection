@@ -39,7 +39,7 @@ models:
   qwen_vl:
     model_id: "Qwen/Qwen2.5-VL-7B-Instruct"
     local_path: "models/cache/Qwen2.5-VL-7B-Instruct"
-    load_in_4bit: true
+    load_in_4bit: false
 
 detection:
   hallucination_threshold: 0.5
