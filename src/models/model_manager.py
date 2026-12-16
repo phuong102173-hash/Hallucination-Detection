@@ -195,6 +195,26 @@ class ModelManager:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+    def _validate_load_dependencies(self, rec: ModelRecord, device: str) -> None:
+        """Fail fast before downloading large model files when runtime dependencies are missing."""
+        if rec.model_type == "embedding" and not _package_available("sentence_transformers"):
+            raise ImportError("Thư viện 'sentence-transformers' chưa được cài đặt.")
+        if rec.model_type == "hhem" and not (
+            _package_available("sentence_transformers") or _package_available("transformers")
+        ):
+            raise ImportError("HHEM cần sentence-transformers hoặc transformers.")
+        if rec.model_type in {"nli", "llm", "vlm"} and not _package_available("transformers"):
+            raise ImportError("Thư viện 'transformers' chưa được cài đặt.")
+        if rec.model_type == "llm" and rec.lora_adapter_path and not _package_available("peft"):
+            raise ImportError("Đang cấu hình LoRA adapter nhưng chưa cài thư viện 'peft'.")
+
+        if device == "cuda" and rec.model_type == "llm":
+            if bool(self.config.get("models.qwen_judge.load_in_4bit", False)) and not _package_available("bitsandbytes"):
+                raise ImportError("Đã bật Qwen 4-bit nhưng chưa cài bitsandbytes.")
+        if device == "cuda" and rec.model_type == "vlm":
+            if bool(self.config.get("models.qwen_vl.load_in_4bit", True)) and not _package_available("bitsandbytes"):
+                raise ImportError("Đã bật Qwen-VL 4-bit nhưng chưa cài bitsandbytes.")
+
     def _resolve_model_source(self, rec: ModelRecord, local_files_only: bool) -> str:
         """Use a local snapshot or download the pre-trained model into its configured folder."""
         if rec.has_local_files():
@@ -234,6 +254,7 @@ class ModelManager:
             else local_files_only
         )
         try:
+            self._validate_load_dependencies(rec, device)
             source = self._resolve_model_source(rec, use_local_only)
             if rec.model_type == "embedding":
                 if not _package_available("sentence_transformers"):
