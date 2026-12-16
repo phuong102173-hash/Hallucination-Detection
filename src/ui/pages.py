@@ -514,10 +514,16 @@ def render_model_page(config: AppConfig, model_mgr: ModelManager, engine: Detect
     )
     api_base = p_col2.text_input("API Base URL", value=str(config.get("detection.llm_judge.api_base", "")))
     api_model = p_col3.text_input("API Model Name", value=str(config.get("detection.llm_judge.api_model", "Qwen/Qwen2.5-7B-Instruct")))
+    prompt_path = st.text_input(
+        "Đường dẫn prompt LLM Judge (để trống nếu dùng prompt mặc định)",
+        value=str(config.get("detection.llm_judge.system_prompt_path", "")),
+        help="Có thể trỏ tới file prompt cuối cùng được xuất từ Stage 2.",
+    )
     if st.button("Lưu cấu hình Provider"):
         config.set("detection.llm_judge.provider", provider_choice)
         config.set("detection.llm_judge.api_base", api_base.strip())
         config.set("detection.llm_judge.api_model", api_model.strip())
+        config.set("detection.llm_judge.system_prompt_path", prompt_path.strip())
         st.success(f"Đã cập nhật LLM Provider = {provider_choice}")
 
     st.divider()
