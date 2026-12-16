@@ -40,17 +40,24 @@ class ModelRecord:
     def has_local_files(self) -> bool:
         if not self.local_path.is_dir():
             return False
-        # Ignore download metadata folders; require actual model configuration or weights.
-        expected_files = {
-            "config.json",
-            "modules.json",
-            "sentence_bert_config.json",
-            "model.safetensors",
-            "pytorch_model.bin",
-            "model.safetensors.index.json",
-            "pytorch_model.bin.index.json",
-        }
-        return any((self.local_path / filename).is_file() for filename in expected_files)
+
+        # Ignore partial download metadata: require model configuration and actual weights.
+        config_files = ("config.json", "modules.json", "sentence_bert_config.json")
+        has_config = any((self.local_path / filename).is_file() for filename in config_files)
+        if not has_config:
+            return False
+
+        weight_patterns = (
+            "*.safetensors",
+            "pytorch_model*.bin",
+            "model*.bin",
+            "*.pt",
+            "*.onnx",
+        )
+        return any(
+            next(self.local_path.rglob(pattern), None) is not None
+            for pattern in weight_patterns
+        )
 
     def to_dict(self) -> Dict[str, Any]:
         return {
