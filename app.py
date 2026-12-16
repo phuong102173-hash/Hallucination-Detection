@@ -74,10 +74,10 @@ def main() -> None:
         st.divider()
         st.caption(f"Thiết bị: `{model_mgr.resolve_device().upper()}`")
         loaded_count = sum(1 for m in model_mgr.list_models() if m["status"] == "loaded")
-        st.caption(f"Mô hình đã tải: `{loaded_count}/4`")
+        st.caption(f"Mô hình đã tải: `{loaded_count}/{len(model_mgr.list_models())}`")
 
     if page.startswith("1."):
-        render_dashboard_page(db_mgr)
+        render_dashboard_page(db_mgr, model_mgr)
     elif page.startswith("2."):
         render_detector_page(engine, db_mgr)
     elif page.startswith("3."):
