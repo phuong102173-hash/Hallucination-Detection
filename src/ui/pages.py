@@ -26,37 +26,124 @@ from src.ui.charts import (
 from src.ui.styles import render_status_badge, render_verdict_badge
 
 
-def render_dashboard_page(db: DatabaseManager) -> None:
+def render_dashboard_page(db: DatabaseManager, model_mgr: ModelManager) -> None:
     st.title("Tổng quan Hệ thống (Dashboard)")
-    st.caption("Theo dõi tổng số lượt phân tích, atomic claims và hiệu suất các phương pháp phát hiện Hallucination.")
+    st.caption(
+        "Theo dõi lượt phân tích, factual claims, kết quả các phương pháp và trạng thái mô hình."
+    )
 
     stats = db.get_dashboard_stats()
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Tổng lượt phân tích", stats["total_analyses"])
     c2.metric("Tổng Factual Claims", stats["total_claims"])
-    c3.metric("Tỷ lệ Hallucination", f"{stats['hallucination_rate'] * 100:.1f}%")
-    c4.metric("Tỷ lệ Supported", f"{stats['supported_rate'] * 100:.1f}%")
+    c3.metric(
+        "Tỷ lệ Hallucination",
+        f"{stats['hallucination_rate'] * 100:.1f}%" if stats["hallucination_rate"] is not None else "—",
+        help="Tính trên các câu trả lời có kết luận Supported, Contradicted hoặc Not Supported; không tính Uncertain.",
+    )
+    c4.metric(
+        "Tỷ lệ Supported",
+        f"{stats['supported_rate'] * 100:.1f}%" if stats["supported_rate"] is not None else "—",
+        help="Tính trên các câu trả lời có kết luận; không tính Uncertain.",
+    )
+    st.caption(
+        f"Câu trả lời đã kết luận: {stats['evaluated_analyses']} | "
+        f"Uncertain: {stats['uncertain_count']} | "
+        f"Lượt kiểm chứng claims qua các phương pháp: {stats['total_claim_checks']}"
+    )
 
     st.divider()
     col_left, col_right = st.columns(2)
     with col_left:
         render_verdict_pie(st, stats["verdict_counts"], "Phân bố Verdict (Answer-level)")
     with col_right:
-        method_rows = stats["method_stats"]
         render_method_scores_bar(
             st,
-            method_rows,
+            stats["method_stats"],
             x_col="display_name",
             y_col="avg_hallucination_score",
             title="Điểm Hallucination trung bình theo phương pháp",
         )
 
+    claim_col, trend_col = st.columns(2)
+    with claim_col:
+        render_verdict_pie(
+            st,
+            stats["claim_verdict_counts"],
+            "Phân bố Verdict (Claim-level, lượt kiểm chứng)",
+        )
+    with trend_col:
+        st.subheader("Xu hướng số lượt phân tích (30 ngày gần nhất)")
+        if stats["daily_trend"]:
+            trend_df = pd.DataFrame(stats["daily_trend"]).set_index("analysis_date")
+            st.line_chart(trend_df[["analysis_count"]], use_container_width=True)
+        else:
+            st.info("Chưa có dữ liệu phân tích trong 30 ngày gần nhất.")
+
     if stats["method_stats"]:
         st.subheader("Thống kê chi tiết theo phương pháp")
-        df = pd.DataFrame(stats["method_stats"])
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        method_df = pd.DataFrame(stats["method_stats"])
+        st.dataframe(method_df, use_container_width=True, hide_index=True)
     else:
         st.info("Chưa có lượt phân tích nào được lưu. Hãy thử chạy ở trang **Hallucination Detector**.")
+
+    st.subheader("Trạng thái mô hình")
+    model_rows = [
+        {
+            "Mô hình": item["display_name"],
+            "Model ID": item["model_id"],
+            "Trạng thái": item["status"],
+            "Thiết bị": item["device"].upper(),
+            "File cục bộ": "Có" if item["has_local_files"] else "Chưa có",
+        }
+        for item in model_mgr.list_models()
+    ]
+    if model_rows:
+        st.dataframe(pd.DataFrame(model_rows), use_container_width=True, hide_index=True)
+        loaded_models = sum(1 for item in model_rows if item["Trạng thái"] == "loaded")
+        st.caption(f"Mô hình đã tải: {loaded_models}/{len(model_rows)}")
+    else:
+        st.info("ModelManager chưa đăng ký mô hình nào.")
+
+    st.subheader("Kết quả Evaluation gần nhất")
+    evaluation_rows = []
+    for run in stats["latest_evaluations"]:
+        metrics = run.get("metrics") or {}
+        evaluation_rows.append(
+            {
+                "Phiên": run["run_name"],
+                "Dataset": run["dataset_name"],
+                "Cấp độ": run["level"],
+                "Phương pháp": run["method_name"],
+                "Precision": metrics.get("precision"),
+                "Recall": metrics.get("recall"),
+                "F1-score": metrics.get("f1_score"),
+                "Accuracy": metrics.get("accuracy"),
+                "ROC-AUC": metrics.get("roc_auc"),
+            }
+        )
+    if evaluation_rows:
+        st.dataframe(pd.DataFrame(evaluation_rows), use_container_width=True, hide_index=True)
+    else:
+        st.info("Chưa có phiên Evaluation được lưu. Các chỉ số sẽ xuất hiện sau khi chạy đánh giá trên dataset có nhãn.")
+
+    st.subheader("Các lượt phân tích gần đây")
+    if stats["recent_analyses"]:
+        recent_df = pd.DataFrame(
+            [
+                {
+                    "Thời gian": item["created_at"][:19].replace("T", " "),
+                    "Verdict": item["consensus_verdict"],
+                    "Hallucination Score": item["consensus_score"],
+                    "Factual Claims": item["total_claims"],
+                    "Câu hỏi": item["question"][:100],
+                }
+                for item in stats["recent_analyses"]
+            ]
+        )
+        st.dataframe(recent_df, use_container_width=True, hide_index=True)
+    else:
+        st.info("Chưa có lượt phân tích gần đây.")
 
 
 def render_detector_page(
