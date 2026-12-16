@@ -105,3 +105,82 @@ def test_common_subset_can_require_all_five_methods() -> None:
     assert all(m.evaluated_samples == 0 for m in metrics)
     assert all(m.f1_score is None for m in metrics)
     assert all(any("tất cả phương pháp bắt buộc" in note for note in m.notes) for m in metrics)
+
+
+def test_dashboard_stats_count_claims_once_and_exclude_uncertain_from_rates(tmp_path: Path) -> None:
+    db = DatabaseManager(tmp_path / "dashboard_stats.db")
+
+    with db._connect() as conn:
+        conn.executemany(
+            """
+            INSERT INTO analyses (
+                id, question, context, answer, consensus_verdict,
+                consensus_score, total_claims, created_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                ("a1", "Q1", "C1", "A1", Verdict.SUPPORTED.value, 0.1, 2, "2026-12-16T10:00:00+00:00", "{}"),
+                ("a2", "Q2", "C2", "A2", Verdict.CONTRADICTED.value, 0.9, 1, "2026-12-16T11:00:00+00:00", "{}"),
+                ("a3", "Q3", "C3", "A3", Verdict.UNCERTAIN.value, None, 1, "2026-12-16T12:00:00+00:00", "{}"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO method_results (
+                analysis_id, method_name, display_name, status, verdict,
+                hallucination_score, support_score, latency_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                ("a1", "factscore", "FactScore", "completed", Verdict.SUPPORTED.value, 0.1, 0.9, 20.0),
+                ("a1", "nli", "NLI", "completed", Verdict.SUPPORTED.value, 0.1, 0.9, 25.0),
+                ("a2", "factscore", "FactScore", "not_ready", Verdict.UNCERTAIN.value, None, None, 0.0),
+                ("a3", "hhem", "HHEM-2.1", "error", Verdict.UNCERTAIN.value, None, None, 0.0),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO claim_results (
+                analysis_id, method_name, claim_index, claim_text, verdict
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            [
+                ("a1", "factscore", 1, "Earth orbits the Sun.", Verdict.SUPPORTED.value),
+                ("a1", "nli", 1, "Earth orbits the Sun.", Verdict.SUPPORTED.value),
+                ("a2", "factscore", 1, "The Moon is made of cheese.", Verdict.CONTRADICTED.value),
+            ],
+        )
+        conn.execute(
+            """
+            INSERT INTO evaluation_runs (
+                run_name, dataset_name, level, method_name, metrics_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            ("run_1", "test_dataset", "answer_level", "factscore",
+             '{"precision": 0.8, "recall": 0.75, "f1_score": 0.77, "accuracy": 0.8, "roc_auc": 0.82}',
+             "2026-12-16T13:00:00+00:00"),
+        )
+
+    stats = db.get_dashboard_stats()
+
+    # total_claims comes from one answer-level count per analysis, not claim rows per method.
+    assert stats["total_claims"] == 4
+    assert stats["total_claim_checks"] == 3
+
+    # Uncertain is tracked separately and excluded from the factual/hallucination denominator.
+    assert stats["evaluated_analyses"] == 2
+    assert stats["uncertain_count"] == 1
+    assert stats["hallucination_rate"] == 0.5
+    assert stats["supported_rate"] == 0.5
+    assert stats["uncertain_rate"] == round(1 / 3, 4)
+
+    # Claim-level counts are explicitly counts of detector verification rows.
+    assert stats["claim_verdict_counts"] == {
+        Verdict.SUPPORTED.value: 2,
+        Verdict.CONTRADICTED.value: 1,
+    }
+    assert stats["method_stats"]
+    assert stats["daily_trend"]
+    assert stats["recent_analyses"][0]["id"] == "a3"
+    assert stats["latest_evaluations"][0]["run_name"] == "run_1"
+    assert stats["latest_evaluations"][0]["metrics"]["f1_score"] == 0.77
