@@ -42,6 +42,8 @@ def test_selfcheckgpt_not_ready_without_samples_or_provider() -> None:
 
 def test_selfcheckgpt_detects_consistent_vs_inconsistent_claims() -> None:
     cfg = AppConfig.load()
+    # This test exercises the optional lexical approximation, not production neural mode.
+    cfg.set("detection.selfcheckgpt.require_neural_backend", False)
     detector = SelfCheckGPTDetector(config=cfg, model_manager=ModelManager(cfg))
 
     req_consistent = DetectionRequest(
@@ -77,6 +79,8 @@ def test_selfcheckgpt_detects_consistent_vs_inconsistent_claims() -> None:
 
 def test_selfcheckgpt_uses_llm_provider_when_available() -> None:
     cfg = AppConfig.load()
+    # Allow this isolated provider-generation test to use its explicitly non-neural similarity backend.
+    cfg.set("detection.selfcheckgpt.require_neural_backend", False)
     provider = _StubLLMProvider(
         samples=[
             "Water freezes at 0 degrees Celsius.",
