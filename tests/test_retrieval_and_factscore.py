@@ -60,3 +60,18 @@ def test_factscore_distinguishes_supported_contradicted_not_supported() -> None:
     assert res_bad.claims[0].verdict == Verdict.CONTRADICTED
     assert res_bad.claims[1].verdict == Verdict.NOT_SUPPORTED
     assert res_bad.verdict == Verdict.CONTRADICTED
+
+def test_factscore_is_not_ready_until_a_neural_verifier_is_loaded() -> None:
+    cfg = AppConfig.load()
+    cfg.set("detection.llm_judge.provider", "none")
+    detector = FactScoreDetector(config=cfg, model_manager=ModelManager(cfg))
+    result = detector.detect(
+        DetectionRequest(
+            question="When was the Eiffel Tower completed?",
+            context="The Eiffel Tower was completed in 1889.",
+            answer="The Eiffel Tower was completed in 1889.",
+        )
+    )
+    assert result.status == MethodStatus.NOT_READY
+    assert result.hallucination_score is None
+    assert "NLI" in result.explanation or "verifier" in result.explanation.lower()
