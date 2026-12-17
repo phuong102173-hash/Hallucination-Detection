@@ -210,9 +210,18 @@ class FactScoreDetector(BaseDetector):
         supported_count = sum(1 for c in claim_results if c.verdict == Verdict.SUPPORTED)
         contradicted_count = sum(1 for c in claim_results if c.verdict == Verdict.CONTRADICTED)
         not_supported_count = sum(1 for c in claim_results if c.verdict == Verdict.NOT_SUPPORTED)
+        uncertain_count = sum(1 for c in claim_results if c.verdict == Verdict.UNCERTAIN)
 
-        factual_precision = round(supported_count / len(claim_results), 4)
-        hallucination_score = round(1.0 - factual_precision, 4)
+        # Preserve the verifier's calibrated per-claim scores. Counting every
+        # Uncertain claim as unsupported inflated the answer-level score to 1.0.
+        factual_precision = round(
+            sum(float(c.support_score or 0.0) for c in claim_results) / len(claim_results), 4
+        )
+        hallucination_score = round(
+            sum(float(c.hallucination_score if c.hallucination_score is not None else 0.5)
+                for c in claim_results) / len(claim_results),
+            4,
+        )
         overall_verdict = aggregate_claim_verdict(
             claim_results,
             hallucination_threshold=float(self.config.get("detection.hallucination_threshold", 0.5)),
@@ -227,7 +236,7 @@ class FactScoreDetector(BaseDetector):
         explanation = (
             f"FactScore tách được {len(claim_results)} atomic facts{mode_note}: "
             f"{supported_count} Supported, {contradicted_count} Contradicted, "
-            f"{not_supported_count} Not Supported. Factual Precision = {factual_precision:.2%}."
+            f"{not_supported_count} Not Supported, {uncertain_count} Uncertain. Mean support score = {factual_precision:.2%}."
         )
 
         return MethodResult(
@@ -247,6 +256,7 @@ class FactScoreDetector(BaseDetector):
                 "supported_facts": supported_count,
                 "contradicted_facts": contradicted_count,
                 "not_supported_facts": not_supported_count,
+                "uncertain_facts": uncertain_count,
                 "verifier_backend": backend,
                 "is_fallback": is_fallback,
             },
