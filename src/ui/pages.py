@@ -14,6 +14,7 @@ from config.config import AppConfig
 from src.data.dataset_manager import DatasetManager
 from src.database.db_manager import DatabaseManager
 from src.detection.engine import METHOD_ORDER, DetectionEngine
+from src.evaluation.human_eval import evaluate_annotation_records
 from src.evaluation.metrics import EvaluationEngine, EvaluationMetrics
 from src.models.model_manager import ModelManager
 from src.schemas import DetectionReport, DetectionRequest, MethodResult, MethodStatus, Verdict
@@ -705,7 +706,7 @@ def render_evaluation_page(
 
     eval_engine = EvaluationEngine(threshold=threshold)
 
-    tab_ds, tab_kaggle = st.tabs(["Chạy đánh giá trên Dataset cục bộ", "Import kết quả dự đoán từ Kaggle (JSON/JSONL)"])
+    tab_ds, tab_kaggle, tab_human = st.tabs(["Chạy đánh giá trên Dataset cục bộ", "Import kết quả dự đoán từ Kaggle (JSON/JSONL)", "Human Evaluation (Cohen’s Kappa)"])
 
     with tab_ds:
         datasets = [
@@ -878,6 +879,61 @@ def render_evaluation_page(
                 metrics_list.append(met)
                 db.save_evaluation_run(run_name, pred_file.name, eval_level, m_name, met.to_dict())
             st.session_state["latest_eval_metrics"] = metrics_list
+
+    with tab_human:
+        st.markdown(
+            "Tải lên JSON/JSONL đã được **hai người gán nhãn độc lập**. "
+            "Mỗi dòng gồm `sample_id`, `annotator_a`, `annotator_b`."
+        )
+        st.caption("Nhãn hợp lệ: supported, hallucinated, uncertain. Không dùng dự đoán của mô hình thay cho nhãn người.")
+        template = [
+            {"sample_id": "sample_001", "annotator_a": "supported", "annotator_b": "supported"},
+            {"sample_id": "sample_002", "annotator_a": "hallucinated", "annotator_b": "uncertain"},
+        ]
+        st.download_button(
+            "Tải mẫu annotation JSON",
+            data=json.dumps(template, ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name="human_annotation_template.json",
+            mime="application/json",
+        )
+        annotation_file = st.file_uploader(
+            "Tải kết quả gán nhãn của hai annotator",
+            type=["json", "jsonl"],
+            key="human_annotation_upload",
+        )
+        if annotation_file is not None and st.button("Tính Cohen’s Kappa", type="primary"):
+            try:
+                raw = annotation_file.getvalue().decode("utf-8")
+                annotation_records = (
+                    [json.loads(line) for line in raw.splitlines() if line.strip()]
+                    if annotation_file.name.endswith(".jsonl")
+                    else json.loads(raw)
+                )
+                agreement = evaluate_annotation_records(annotation_records)
+                st.session_state["latest_human_agreement"] = agreement
+            except (ValueError, json.JSONDecodeError) as exc:
+                st.error(f"Không thể tính độ đồng thuận: {exc}")
+
+        agreement = st.session_state.get("latest_human_agreement")
+        if agreement:
+            h1, h2, h3 = st.columns(3)
+            h1.metric("Số mẫu được gán nhãn", agreement["sample_count"])
+            h2.metric("Observed agreement", f'{agreement["observed_agreement"]:.1%}')
+            kappa = agreement["cohen_kappa"]
+            h3.metric("Cohen’s Kappa", f"{kappa:.4f}" if kappa is not None else "Không xác định")
+            st.write("Ma trận nhầm lẫn (hàng: annotator A, cột: annotator B)")
+            st.dataframe(
+                pd.DataFrame(
+                    agreement["confusion_matrix"],
+                    index=agreement["labels"],
+                    columns=agreement["labels"],
+                ),
+                use_container_width=True,
+            )
+            st.json({
+                "annotator_a_distribution": agreement["annotator_a_distribution"],
+                "annotator_b_distribution": agreement["annotator_b_distribution"],
+            })
 
     metrics_list: List[EvaluationMetrics] | None = st.session_state.get("latest_eval_metrics")
     if metrics_list:
