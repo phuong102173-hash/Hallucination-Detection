@@ -204,6 +204,8 @@ def test_09_selfcheckgpt_stochastic_generation_and_fallback_metadata() -> None:
     # Test the optional fallback path explicitly; production mode requires neural similarity.
     cfg.set("detection.selfcheckgpt.require_neural_backend", False)
     cfg.set("detection.factscore.require_neural_verifier", False)
+    # Explicitly select lexical fallback; auto may legitimately choose a configured LLM provider.
+    cfg.set("detection.factscore.verifier_backend", "retrieval_lexical")
     cfg.set("detection.selfcheckgpt.num_samples", 4)
     detector = SelfCheckGPTDetector(cfg, ModelManager(cfg), llm_provider=_DiverseProvider())
     res = detector.detect(
