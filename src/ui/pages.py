@@ -146,6 +146,34 @@ def render_dashboard_page(db: DatabaseManager, model_mgr: ModelManager) -> None:
         st.info("Chưa có lượt phân tích gần đây.")
 
 
+def build_scenario_request(
+    scenario_type: str,
+    question: str,
+    context: str,
+    answer: str,
+    reference_samples: List[str] | None = None,
+) -> DetectionRequest:
+    """Build the unified detector payload for QA or retrieval-augmented QA."""
+    normalized = (scenario_type or "qa").strip().lower()
+    if normalized not in {"qa", "rag"}:
+        raise ValueError("scenario_type phải là 'qa' hoặc 'rag'.")
+
+    chunks = None
+    normalized_context = (context or "").strip()
+    if normalized == "rag":
+        chunks = [part.strip() for part in normalized_context.split("\\n\\n") if part.strip()]
+        normalized_context = "\\n\\n".join(chunks)
+
+    return DetectionRequest(
+        question=(question or "").strip(),
+        context=normalized_context,
+        answer=(answer or "").strip(),
+        reference_samples=reference_samples or None,
+        knowledge_chunks=chunks,
+        metadata={"scenario_type": normalized, "task_type": normalized},
+    )
+
+
 def render_detector_page(
     engine: DetectionEngine,
     db: DatabaseManager,
@@ -169,13 +197,37 @@ def render_detector_page(
         ),
     }
 
+    scenario_labels = {
+        "QA - Hỏi đáp dựa trên ngữ cảnh": "qa",
+        "RAG - Hỏi đáp dựa trên tài liệu truy xuất": "rag",
+    }
+    selected_scenario = st.selectbox("Kịch bản ứng dụng:", list(scenario_labels.keys()))
+    scenario_type = scenario_labels[selected_scenario]
+
     selected_preset = st.selectbox("Chọn mẫu minh họa nhanh (tùy chọn):", list(presets.keys()))
     p_q, p_c, p_a, p_s = presets[selected_preset]
 
     with st.form("detector_form"):
         question = st.text_area("Câu hỏi (Question)", value=p_q, height=80)
-        context = st.text_area("Ngữ cảnh / Bằng chứng nguồn (Context)", value=p_c, height=130)
-        answer = st.text_area("Câu trả lời của LLM (LLM Answer)", value=p_a, height=120)
+        if scenario_type == "qa":
+            context = st.text_area(
+                "Ngữ cảnh / Bằng chứng tham chiếu (Context)",
+                value=p_c,
+                height=150,
+                help="QA: cung cấp đoạn ngữ cảnh dùng để trả lời câu hỏi.",
+            )
+            knowledge_chunks = None
+        else:
+            retrieved_text = st.text_area(
+                "Các đoạn tài liệu được truy xuất (Retrieved Documents)",
+                value=p_c,
+                height=180,
+                help="RAG: nhập các đoạn tài liệu; phân tách từng đoạn bằng một dòng trống.",
+            )
+            knowledge_chunks = [part.strip() for part in retrieved_text.split("\\n\\n") if part.strip()]
+            context = "\\n\\n".join(knowledge_chunks)
+
+        answer = st.text_area("Câu trả lời do LLM tạo ra (LLM Answer)", value=p_a, height=120)
         raw_samples = st.text_area(
             "Các mẫu trả lời độc lập cho SelfCheckGPT (mỗi dòng 1 mẫu, tùy chọn nếu chưa cấu hình LLM API)",
             value=p_s,
@@ -210,11 +262,15 @@ def render_detector_page(
             return
 
         samples = [line.strip() for line in raw_samples.splitlines() if line.strip()]
-        req = DetectionRequest(
-            question=question.strip(),
-            context=context.strip(),
-            answer=answer.strip(),
-            reference_samples=samples or None,
+        scenario_context = context.strip()
+        if scenario_type == "rag":
+            scenario_context = "\\n\\n".join(knowledge_chunks or [])
+        req = build_scenario_request(
+            scenario_type=scenario_type,
+            question=question,
+            context=scenario_context,
+            answer=answer,
+            reference_samples=samples,
         )
         with st.spinner("Đang phân tích claims và kiểm chứng bằng chứng..."):
             report = engine.run(req, methods=selected_methods)
@@ -225,7 +281,23 @@ def render_detector_page(
     report: DetectionReport | None = st.session_state.get("latest_report")
     if report is not None:
         st.divider()
+        scenario_value = report.metadata.get("scenario_type")
+        if scenario_value:
+            scenario_name = "QA - Hỏi đáp" if scenario_value == "qa" else "RAG - Truy xuất tài liệu"
+            st.caption(f"Kịch bản đã phân tích: **{scenario_name}**")
         st.subheader("Kết quả tổng hợp (Consensus)")
+        taxonomy = report.metadata.get("error_taxonomy", {}).get("categories", {})
+        if taxonomy:
+            st.subheader("Phân loại loại lỗi")
+            taxonomy_rows = [
+                {
+                    "Loại lỗi": item.get("error_type", key),
+                    "Trạng thái": item.get("status", "uncertain"),
+                    "Lý do": item.get("reason", ""),
+                }
+                for key, item in taxonomy.items()
+            ]
+            st.dataframe(pd.DataFrame(taxonomy_rows), use_container_width=True, hide_index=True)
         m1, m2, m3 = st.columns([2, 1, 1])
         m1.markdown(f"**Verdict tổng hợp:** {render_verdict_badge(report.consensus_verdict)}", unsafe_allow_html=True)
         score_txt = (
