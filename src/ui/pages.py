@@ -767,6 +767,42 @@ def render_evaluation_page(
                                 preds_by_method[m].append(report.method_results[m])
                         progress.progress((idx + 1) / len(samples))
 
+                    # Show per-method coverage separately from the strict five-method intersection.
+                    # The metric table's total_samples is the common subset size, not the requested limit.
+                    labeled_count = sum(
+                        1 for sample in samples
+                        if sample.prediction_status != "pending" and sample.binary_label in (0, 1)
+                    )
+                    diagnostic_rows: List[Dict[str, Any]] = []
+                    individually_valid_indices: Dict[str, set[int]] = {}
+                    for method in chosen_methods:
+                        method_predictions = preds_by_method[method]
+                        status_counts = {
+                            status.value: sum(1 for pred in method_predictions if pred.status == status)
+                            for status in MethodStatus
+                        }
+                        valid_indices = {
+                            idx for idx, (sample, pred) in enumerate(zip(samples, method_predictions))
+                            if sample.prediction_status != "pending"
+                            and sample.binary_label in (0, 1)
+                            and pred.status == MethodStatus.COMPLETED
+                            and eval_engine.map_prediction_to_binary(pred.verdict, pred.hallucination_score) is not None
+                        }
+                        individually_valid_indices[method] = valid_indices
+                        diagnostic_rows.append({
+                            "method_name": method,
+                            "completed": status_counts[MethodStatus.COMPLETED.value],
+                            "not_ready": status_counts[MethodStatus.NOT_READY.value],
+                            "error": status_counts[MethodStatus.ERROR.value],
+                            "disabled": status_counts[MethodStatus.DISABLED.value],
+                            "valid_labeled_predictions": len(valid_indices),
+                        })
+
+                    common_indices = set(range(len(samples)))
+                    for method in METHOD_ORDER:
+                        common_indices &= individually_valid_indices.get(method, set())
+                    common_count = len(common_indices)
+
                     if eval_level == "claim_level":
                         metrics_list = [
                             eval_engine.evaluate_claim_level_from_samples(m, samples, preds_by_method[m])
@@ -782,6 +818,17 @@ def render_evaluation_page(
                             met.benchmark = ds_name
                             met.comparison_scope = "common_subset"
                             met.methods_included = list(METHOD_ORDER)
+
+                    st.subheader("Chẩn đoán độ bao phủ dự đoán")
+                    d1, d2, d3 = st.columns(3)
+                    d1.metric("Số mẫu đã nạp", len(samples))
+                    d2.metric("Mẫu có Ground Truth hợp lệ", labeled_count)
+                    d3.metric("Mẫu đủ cả 5 detector", common_count)
+                    st.caption(
+                        "Bảng metric so sánh dùng đúng tập giao chung của 5 detector. "
+                        "Vì vậy total_samples trong bảng metric có thể nhỏ hơn số mẫu đã nạp."
+                    )
+                    st.dataframe(pd.DataFrame(diagnostic_rows), use_container_width=True, hide_index=True)
 
                     st.session_state["latest_eval_metrics"] = metrics_list
                     for met in metrics_list:
