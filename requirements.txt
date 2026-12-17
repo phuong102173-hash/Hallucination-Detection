@@ -26,3 +26,7 @@ pytest>=8.2.0
 
 # Image support for HallusionBench / Qwen2.5-VL
 Pillow>=10.0.0
+
+# REST API
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
