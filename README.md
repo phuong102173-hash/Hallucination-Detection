@@ -58,3 +58,62 @@ python -m pytest -v
 - [KAGGLE_GUIDE.md](KAGGLE_GUIDE.md)
 - [MODEL_GUIDE.md](MODEL_GUIDE.md)
 - [TASK_CHECKLIST.md](TASK_CHECKLIST.md)
+
+
+---
+
+## API và Human Evaluation
+
+### Chạy REST API
+
+Cài dependencies (đã khai báo trong `requirements.txt`):
+
+```powershell
+python -m pip install -r requirements.txt
+uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+- Health check: `GET http://127.0.0.1:8000/health`
+- Detection: `POST http://127.0.0.1:8000/detect`
+- Swagger UI: `http://127.0.0.1:8000/docs`
+
+Ví dụ request:
+
+```json
+{
+  "claim": "The Eiffel Tower was completed in 1920.",
+  "context": "The Eiffel Tower was constructed from 1887 to 1889.",
+  "question": "When was the Eiffel Tower completed?",
+  "scenario_type": "qa",
+  "threshold": 0.5
+}
+```
+
+Response gồm `is_hallucination`, `confidence`, `hallucination_score`, `verdict`, `evidence`, kết quả từng detector, ensemble và error taxonomy. `confidence` hiện là độ chắc chắn suy ra từ score của ensemble, **chưa phải xác suất đã calibration**. Nếu detector chưa sẵn sàng, trạng thái từng phương pháp được giữ trong `method_results`; không coi thiếu kết quả là dự đoán đúng/sai.
+
+### Human Evaluation (Cohen's Kappa)
+
+Trong trang **6. Evaluation → Human Evaluation**, tải mẫu JSON, điền nhãn độc lập của hai annotator rồi tải lên để tính Cohen's Kappa. Nhãn cho phép:
+
+- `supported`
+- `hallucinated`
+- `uncertain`
+
+Ví dụ:
+
+```json
+[
+  {"sample_id": "sample_001", "annotator_a": "supported", "annotator_b": "supported"},
+  {"sample_id": "sample_002", "annotator_a": "hallucinated", "annotator_b": "uncertain"}
+]
+```
+
+Hai annotator phải gán nhãn độc lập trên cùng mẫu; không sao chép nhãn dự đoán của detector vào cột annotator. Cohen's Kappa chỉ có ý nghĩa khi có dữ liệu gán nhãn thực tế.
+
+### Demo QA và RAG
+
+Trong trang **2. Hallucination Detector**:
+- QA: nhập câu hỏi, câu trả lời và context tham chiếu.
+- RAG: nhập câu hỏi, câu trả lời và các retrieved documents; mỗi đoạn tài liệu được tách thành knowledge chunk.
+- Kết quả hiển thị từng detector, ensemble và phân loại factual error / unfaithful summary / fabricated citation.
+
