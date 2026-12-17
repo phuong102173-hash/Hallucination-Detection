@@ -105,3 +105,41 @@ Mỗi dòng metric có benchmark, comparison scope, methods included, tổng s�
 2. Notebook 04 tự phát hiện `adapter_config.json` trong đường dẫn đó để nạp adapter; nếu không tìm thấy, notebook thông báo và dùng base Qwen.
 3. Tải các kết quả `kaggle_eval_summary.*` và `kaggle_predictions.jsonl` về Windows để lưu trữ/đưa vào ứng dụng.
 4. Không commit checkpoint hoặc dataset lớn lên GitHub.
+
+
+---
+
+## 5. Fine-tune NLI Head nhỏ trên HaluEval (theo yêu cầu đề tài)
+
+Script `kaggle/train_nli_head.py` huấn luyện **classification head nhỏ** trên DeBERTa-v3-base MNLI-FEVER-ANLI. Encoder pre-trained được đóng băng; chỉ classifier head được cập nhật. Đây không phải fine-tune Qwen và không huấn luyện lại toàn bộ DeBERTa.
+
+Yêu cầu đầu vào từ pipeline Stage 01 hiện tại:
+
+- `data/processed/splits/halueval_train.jsonl`
+- `data/processed/splits/halueval_validation.jsonl`
+
+Mỗi dòng cần có `context` (hoặc `knowledge`), `answer` và `binary_label` (0=factual, 1=hallucinated). Script ánh xạ factual sang nhãn Entailment và hallucinated sang Contradiction theo `id2label` của checkpoint gốc. Validation chỉ dùng theo dõi huấn luyện/chọn checkpoint; không sử dụng Test.
+
+Ví dụ trên Kaggle sau khi Stage 01 đã tạo split:
+
+```bash
+!pip install -q transformers datasets scikit-learn accelerate
+!python /kaggle/working/Hallucination_Detection/kaggle/train_nli_head.py \
+  --train /kaggle/working/Hallucination_Detection/data/processed/splits/halueval_train.jsonl \
+  --validation /kaggle/working/Hallucination_Detection/data/processed/splits/halueval_validation.jsonl \
+  --max-train-samples 4000 \
+  --max-validation-samples 800 \
+  --epochs 3
+```
+
+Checkpoint được lưu tại `/kaggle/working/nli_head_halueval`. Tải thư mục checkpoint từ Kaggle Output về Windows, đặt tại `models/checkpoints/nli_head_halueval/`, sau đó cập nhật `config/settings.yaml`:
+
+```yaml
+models:
+  nli:
+    model_id: "models/checkpoints/nli_head_halueval"
+    local_path: "models/checkpoints/nli_head_halueval"
+```
+
+Khởi động lại ứng dụng, giải phóng model NLI cũ nếu đang tải, rồi tải lại NLI. Chạy smoke test và đánh giá trên Validation/Calibration trước. Chỉ dùng Test đã khóa nhãn cho lần báo cáo cuối cùng. Lưu ý: kết quả validation của script không phải kết quả Test và không được trình bày như metric cuối cùng.
+
