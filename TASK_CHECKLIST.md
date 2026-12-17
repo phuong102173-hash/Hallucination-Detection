@@ -49,3 +49,17 @@ Các mục dưới đây phân biệt **mã nguồn đã được chuẩn bị/k
 - [ ] Người dùng cập nhật source cuối lên GitHub
 - [ ] Tích hợp adapter/checkpoint đã huấn luyện vào ứng dụng (nếu có)
 - [ ] Hoàn thiện báo cáo đồ án dựa trên kết quả benchmark thực tế
+
+
+## VII. Các hạng mục bổ sung theo rubric
+- [x] FastAPI `GET /health` và `POST /detect` trả kết luận, confidence, evidence, từng detector và taxonomy
+- [x] Human Evaluation: định dạng annotation hai người, kiểm tra dữ liệu và Cohen's Kappa
+- [x] Giao diện tải mẫu annotation, upload kết quả và hiển thị agreement/confusion matrix
+- [x] Script Kaggle huấn luyện NLI classification head nhỏ trên HaluEval (đóng băng encoder)
+- [x] Tài liệu chạy API, Human Evaluation, QA/RAG demo và fine-tune NLI head
+- [ ] Chạy smoke test API trên máy Windows sau khi pull branch
+- [ ] Thu thập nhãn độc lập từ ít nhất hai annotator và báo cáo Cohen's Kappa
+- [ ] Chạy script NLI head trên Kaggle, kiểm tra checkpoint và tích hợp lại Windows
+- [ ] Chạy benchmark cuối cùng, báo cáo Precision/Recall/F1/AUC-ROC trên Test đã khóa
+- [ ] Xác minh mục tiêu Precision >= 0.80 và Recall >= 0.80 bằng số liệu thực nghiệm
+
