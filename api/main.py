@@ -48,7 +48,9 @@ def ensure_required_models_loaded(engine: DetectionEngine) -> Dict[str, str]:
         if manager.is_loaded(key):
             continue
         try:
-            manager.load_model(key, local_files_only=True)
+            record = manager.load_model(key, local_files_only=True)
+            if record.status != "loaded":
+                load_errors[key] = record.last_error or f"Model {key} không chuyển sang trạng thái loaded."
         except Exception as exc:
             load_errors[key] = f"{type(exc).__name__}: {exc}"
     return load_errors
