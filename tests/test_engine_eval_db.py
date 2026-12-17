@@ -186,3 +186,30 @@ def test_dashboard_stats_count_claims_once_and_exclude_uncertain_from_rates(tmp_
     assert stats["recent_analyses"][0]["id"] == "a3"
     assert stats["latest_evaluations"][0]["run_name"] == "run_1"
     assert stats["latest_evaluations"][0]["metrics"]["f1_score"] == 0.77
+
+
+def test_ensemble_metadata_is_transparent_and_excludes_incomplete_methods() -> None:
+    from src.detection.engine import DetectionEngine
+
+    results = {
+        "factscore": MethodResult(
+            "factscore", "FactScore", MethodStatus.COMPLETED,
+            Verdict.CONTRADICTED, 0.9, 0.1,
+        ),
+        "selfcheckgpt": MethodResult(
+            "selfcheckgpt", "SelfCheckGPT", MethodStatus.COMPLETED,
+            Verdict.CONTRADICTED, 0.8, 0.2,
+        ),
+        "hhem": MethodResult(
+            "hhem", "HHEM", MethodStatus.NOT_READY,
+            Verdict.UNCERTAIN, None, None,
+        ),
+    }
+
+    details = DetectionEngine._build_ensemble_metadata(results)
+    assert details["aggregation_method"] == "equal_weight_mean_and_majority_vote"
+    assert details["completed_methods"] == 2
+    assert details["expected_methods"] == 5
+    assert details["method_votes"] == {"Contradicted": 2}
+    assert details["score_count"] == 2
+    assert details["excluded_methods"] == {"hhem": "not_ready"}
