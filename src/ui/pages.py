@@ -781,13 +781,17 @@ def render_evaluation_page(
                             status.value: sum(1 for pred in method_predictions if pred.status == status)
                             for status in MethodStatus
                         }
-                        valid_indices = {
-                            idx for idx, (sample, pred) in enumerate(zip(samples, method_predictions))
-                            if sample.prediction_status != "pending"
-                            and sample.binary_label in (0, 1)
-                            and pred.status == MethodStatus.COMPLETED
-                            and eval_engine.map_prediction_to_binary(pred.verdict, pred.hallucination_score) is not None
-                        }
+                        valid_indices = set()
+                        uncertain_predictions = 0
+                        for idx, (sample, pred) in enumerate(zip(samples, method_predictions)):
+                            if pred.status != MethodStatus.COMPLETED:
+                                continue
+                            mapped = eval_engine.map_prediction_to_binary(pred.verdict, pred.hallucination_score)
+                            if mapped is None:
+                                uncertain_predictions += 1
+                                continue
+                            if sample.prediction_status != "pending" and sample.binary_label in (0, 1):
+                                valid_indices.add(idx)
                         individually_valid_indices[method] = valid_indices
                         diagnostic_rows.append({
                             "method_name": method,
@@ -795,6 +799,7 @@ def render_evaluation_page(
                             "not_ready": status_counts[MethodStatus.NOT_READY.value],
                             "error": status_counts[MethodStatus.ERROR.value],
                             "disabled": status_counts[MethodStatus.DISABLED.value],
+                            "uncertain_predictions": uncertain_predictions,
                             "valid_labeled_predictions": len(valid_indices),
                         })
 
