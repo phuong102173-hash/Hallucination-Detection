@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -90,49 +91,184 @@ class DatasetManager:
         meta_path.write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
         return cleaned, report, dest_path
 
+    
     def list_processed_datasets(self) -> List[Dict[str, Any]]:
-        """List all normalized datasets available in data/processed/."""
+        """List approved normalized datasets and unlocked HaluEval splits."""
+
         entries: List[Dict[str, Any]] = []
-        for file_path in sorted(self.processed_dir.glob("*.jsonl")):
-            meta_path = file_path.with_suffix(".meta.json")
-            meta: Dict[str, Any] = {}
-            if meta_path.exists():
-                try:
-                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                except json.JSONDecodeError:
-                    meta = {}
+
+        # Root-level independent benchmarks.
+        root_datasets = [
+            "truthfulqa_normalized.jsonl",
+            "hallusionbench_normalized.jsonl",
+        ]
+
+        # Approved HaluEval splits. Test features contain no labels.
+        split_datasets = [
+            "halueval_train.jsonl",
+            "halueval_validation.jsonl",
+            "halueval_prompt_development.jsonl",
+            "halueval_calibration.jsonl",
+            "halueval_test_features.jsonl",
+        ]
+
+        approved_files = [
+            (self.processed_dir / name, name)
+            for name in root_datasets
+        ] + [
+            (self.processed_dir / "splits" / name, f"splits/{name}")
+            for name in split_datasets
+        ]
+
+        for file_path, display_name in approved_files:
+            if not file_path.is_file():
+                continue
+
             entries.append(
                 {
-                    "name": file_path.name,
+                    "name": display_name,
                     "path": str(file_path),
                     "size_kb": round(file_path.stat().st_size / 1024, 2),
-                    "source_type": meta.get("source_type", "unknown"),
-                    "total_samples": meta.get("total_samples"),
-                    "total_groups": meta.get("total_groups"),
-                    "pending_count": meta.get("pending_count", 0),
-                    "image_count": meta.get("image_count", 0),
-                    "group_overlap_count": meta.get("group_overlap_count", 0),
-                    "label_distribution": meta.get("label_distribution", {}),
-                    "split_distribution": meta.get("split_distribution", {}),
+                    "source_type": (
+                        "HaluEval split"
+                        if display_name.startswith("splits/")
+                        else "independent benchmark"
+                    ),
+                    "total_samples": None,
+                    "total_groups": None,
+                    "pending_count": None,
+                    "image_count": None,
+                    "group_overlap_count": None,
+                    "label_distribution": {},
+                    "split_distribution": {},
                 }
             )
+
         return entries
 
+
+    
+    
     def load_processed(
         self,
         dataset_name: str,
         split: Optional[str] = None,
         limit: Optional[int] = None,
     ) -> List[DatasetSample]:
-        """Load a normalized dataset from data/processed/."""
-        path = self.processed_dir / dataset_name
+        """Load a normalized dataset, excluding locked test labels."""
+
+        relative_path = Path(dataset_name)
+
+        if relative_path.is_absolute() or ".." in relative_path.parts:
+            raise ValueError("Invalid dataset path.")
+
+        path = (self.processed_dir / relative_path).resolve()
+
+        if not path.is_relative_to(self.processed_dir.resolve()):
+            raise ValueError("Dataset path is outside processed directory.")
+
+        if path.name == "halueval_test_labels_locked.jsonl":
+            raise PermissionError("Test labels are locked.")
+
+        if not path.is_file():
+            raise FileNotFoundError(f"Dataset not found: {path}")
+
         loader = get_loader("custom")
         samples = loader.load(path)
+
         if split and split != "all":
             samples = [s for s in samples if s.split == split]
+
         if limit is not None:
             samples = samples[:limit]
+
         return samples
+
+
+    
+    def load_test_labels_for_final_evaluation(
+        self,
+        confirm_final_evaluation: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """
+        Load locked HaluEval test labels only after explicit confirmation.
+        Verifies SHA-256 and sample count before returning labels.
+        """
+
+        if confirm_final_evaluation is not True:
+            raise PermissionError(
+                "Explicit confirmation is required for final evaluation."
+            )
+
+        splits_dir = self.processed_dir / "splits"
+        manifest_path = splits_dir / "halueval_test_lock_manifest.json"
+        labels_path = splits_dir / "halueval_test_labels_locked.jsonl"
+
+        if not manifest_path.is_file() or not labels_path.is_file():
+            raise FileNotFoundError(
+                "Test label file or lock manifest is missing."
+            )
+
+        manifest = json.loads(
+            manifest_path.read_text(encoding="utf-8")
+        )
+
+        if manifest.get("status") != "locked":
+            raise PermissionError("Test label manifest is not locked.")
+
+        if manifest.get("label_access_policy") != "Final evaluation only":
+            raise PermissionError("Invalid test label access policy.")
+
+        actual_hash = hashlib.sha256(
+            labels_path.read_bytes()
+        ).hexdigest()
+
+        expected_hash = manifest.get("labels_sha256", "").lower()
+
+        if actual_hash.lower() != expected_hash:
+            raise ValueError(
+                "Test labels SHA-256 mismatch. Access denied."
+            )
+
+        records: List[Dict[str, Any]] = []
+
+        with labels_path.open("r", encoding="utf-8") as file:
+            for line_number, line in enumerate(file, start=1):
+                if not line.strip():
+                    continue
+
+                record = json.loads(line)
+
+                if not isinstance(record, dict):
+                    raise ValueError(
+                        f"Invalid test label at line {line_number}."
+                    )
+
+                if not record.get("sample_id"):
+                    raise ValueError(
+                        f"Missing sample_id at line {line_number}."
+                    )
+
+                records.append(record)
+
+        expected_count = int(manifest.get("sample_count", -1))
+
+        if len(records) != expected_count:
+            raise ValueError(
+                f"Test label count mismatch: "
+                f"expected {expected_count}, got {len(records)}."
+            )
+
+        sample_ids = [str(r["sample_id"]) for r in records]
+
+        if len(sample_ids) != len(set(sample_ids)):
+            raise ValueError("Duplicate sample_id in test labels.")
+
+        logger.warning(
+            "Locked HaluEval test labels accessed for final evaluation."
+        )
+
+        return records
 
     def to_dataframe(self, samples: List[DatasetSample]) -> pd.DataFrame:
         """Convert normalized DatasetSample objects to a Pandas DataFrame for UI & analysis."""

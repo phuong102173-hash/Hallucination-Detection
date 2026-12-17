@@ -613,12 +613,23 @@ def render_evaluation_page(
     tab_ds, tab_kaggle = st.tabs(["Chạy đánh giá trên Dataset cục bộ", "Import kết quả dự đoán từ Kaggle (JSON/JSONL)"])
 
     with tab_ds:
-        datasets = dataset_mgr.list_processed_datasets()
+        datasets = [
+    d for d in dataset_mgr.list_processed_datasets()
+    if d["name"] in {
+        "splits/halueval_validation.jsonl",
+        "splits/halueval_calibration.jsonl",
+        "truthfulqa_normalized.jsonl",
+        "hallusionbench_normalized.jsonl",
+    }
+]
         if not datasets:
             st.info("Chưa có dataset trong `data/processed/`. Hãy import dataset trước hoặc dùng tab **Import kết quả từ Kaggle**.")
         else:
             ds_name = st.selectbox("Chọn dataset:", [d["name"] for d in datasets])
-            split_sel = st.selectbox("Chọn split:", ["test", "validation", "val", "train", "non_image", "image", "all"])
+            split_sel = st.selectbox(
+    "Chọn split:",
+    ["validation", "val", "train", "non_image", "image", "all"],
+)
             max_samples = st.number_input("Số mẫu tối đa để chạy", min_value=1, max_value=500, value=25)
             chosen_methods = st.multiselect("Phương pháp đánh giá:", METHOD_ORDER, default=["factscore"])
 
