@@ -119,9 +119,49 @@ class DetectionEngine:
             total_claims=max_claims,
             metadata={
                 "scenario_type": (request.metadata or {}).get("scenario_type", "qa"),
+                "ensemble": self._build_ensemble_metadata(results),
                 "error_taxonomy": classify_error_types(request, results),
             },
         )
+
+    @staticmethod
+    def _build_ensemble_metadata(results: Dict[str, MethodResult]) -> Dict[str, object]:
+        """Expose transparent equal-weight voting and score aggregation details."""
+        completed = [
+            (name, result)
+            for name, result in results.items()
+            if result.status == MethodStatus.COMPLETED
+        ]
+        votes = Counter(result.verdict.value for _, result in completed)
+        scores = [
+            result.hallucination_score
+            for _, result in completed
+            if result.hallucination_score is not None
+        ]
+        return {
+            "aggregation_method": "equal_weight_mean_and_majority_vote",
+            "expected_methods": len(METHOD_ORDER),
+            "completed_methods": len(completed),
+            "method_votes": dict(votes),
+            "method_scores": {
+                name: result.hallucination_score
+                for name, result in completed
+                if result.hallucination_score is not None
+            },
+            "score_method": "arithmetic_mean_of_available_completed_scores",
+            "score_count": len(scores),
+            "excluded_methods": {
+                name: result.status.value
+                for name, result in results.items()
+                if result.status != MethodStatus.COMPLETED
+            },
+            "tie_break_priority": [
+                Verdict.CONTRADICTED.value,
+                Verdict.NOT_SUPPORTED.value,
+                Verdict.SUPPORTED.value,
+                Verdict.UNCERTAIN.value,
+            ],
+        }
 
     @staticmethod
     def _compute_consensus(results: Dict[str, MethodResult]) -> tuple[Verdict, Optional[float]]:
