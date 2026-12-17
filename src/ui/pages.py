@@ -285,7 +285,30 @@ def render_detector_page(
         if scenario_value:
             scenario_name = "QA - Hỏi đáp" if scenario_value == "qa" else "RAG - Truy xuất tài liệu"
             st.caption(f"Kịch bản đã phân tích: **{scenario_name}**")
-        st.subheader("Kết quả tổng hợp (Consensus)")
+        st.subheader("Kết quả tổng hợp (Ensemble 5 phương pháp)")
+        ensemble = report.metadata.get("ensemble", {})
+        if ensemble:
+            st.caption(
+                f"Phương pháp kết hợp: {ensemble.get('aggregation_method', 'N/A')} · "
+                f"Detector hoàn tất: {ensemble.get('completed_methods', 0)}/"
+                f"{ensemble.get('expected_methods', 5)} · "
+                f"Số điểm được tổng hợp: {ensemble.get('score_count', 0)}"
+            )
+            vote_rows = [
+                {"Verdict": verdict, "Số phiếu": count}
+                for verdict, count in ensemble.get("method_votes", {}).items()
+            ]
+            if vote_rows:
+                st.dataframe(pd.DataFrame(vote_rows), use_container_width=True, hide_index=True)
+            score_rows = [
+                {"Phương pháp": method, "Hallucination Score": score}
+                for method, score in ensemble.get("method_scores", {}).items()
+            ]
+            if score_rows:
+                with st.expander("Chi tiết đóng góp của từng detector vào Ensemble"):
+                    st.dataframe(pd.DataFrame(score_rows), use_container_width=True, hide_index=True)
+            if ensemble.get("excluded_methods"):
+                st.warning(f"Các phương pháp không được tính vào Ensemble: {ensemble['excluded_methods']}")
         taxonomy = report.metadata.get("error_taxonomy", {}).get("categories", {})
         if taxonomy:
             st.subheader("Phân loại loại lỗi")
