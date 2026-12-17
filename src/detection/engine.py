@@ -117,7 +117,10 @@ class DetectionEngine:
             consensus_verdict=consensus_verdict,
             consensus_hallucination_score=consensus_score,
             total_claims=max_claims,
-            metadata={"error_taxonomy": classify_error_types(request, results)},
+            metadata={
+                "scenario_type": (request.metadata or {}).get("scenario_type", "qa"),
+                "error_taxonomy": classify_error_types(request, results),
+            },
         )
 
     @staticmethod
