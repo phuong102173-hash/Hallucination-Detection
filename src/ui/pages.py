@@ -161,8 +161,8 @@ def build_scenario_request(
     chunks = None
     normalized_context = (context or "").strip()
     if normalized == "rag":
-        chunks = [part.strip() for part in normalized_context.split("\\n\\n") if part.strip()]
-        normalized_context = "\\n\\n".join(chunks)
+        chunks = [part.strip() for part in normalized_context.split("\n\n") if part.strip()]
+        normalized_context = "\n\n".join(chunks)
 
     return DetectionRequest(
         question=(question or "").strip(),
@@ -224,8 +224,8 @@ def render_detector_page(
                 height=180,
                 help="RAG: nhập các đoạn tài liệu; phân tách từng đoạn bằng một dòng trống.",
             )
-            knowledge_chunks = [part.strip() for part in retrieved_text.split("\\n\\n") if part.strip()]
-            context = "\\n\\n".join(knowledge_chunks)
+            knowledge_chunks = [part.strip() for part in retrieved_text.split("\n\n") if part.strip()]
+            context = "\n\n".join(knowledge_chunks)
 
         answer = st.text_area("Câu trả lời do LLM tạo ra (LLM Answer)", value=p_a, height=120)
         raw_samples = st.text_area(
@@ -264,7 +264,7 @@ def render_detector_page(
         samples = [line.strip() for line in raw_samples.splitlines() if line.strip()]
         scenario_context = context.strip()
         if scenario_type == "rag":
-            scenario_context = "\\n\\n".join(knowledge_chunks or [])
+            scenario_context = "\n\n".join(knowledge_chunks or [])
         req = build_scenario_request(
             scenario_type=scenario_type,
             question=question,
