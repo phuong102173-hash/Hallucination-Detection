@@ -35,9 +35,50 @@ def get_engine() -> DetectionEngine:
     return DetectionEngine(config=config, model_manager=manager)
 
 
+def ensure_required_models_loaded(engine: DetectionEngine) -> Dict[str, str]:
+    """Load local NLI and HHEM checkpoints into this API process on first use.
+
+    NLI also enables the neural similarity backend required by SelfCheckGPT.
+    The API deliberately does not load the optional embedding model when NLI is
+    available, avoiding duplicate memory use on CPU-only machines.
+    """
+    manager = engine.model_manager
+    load_errors: Dict[str, str] = {}
+    for key in ("nli", "hhem"):
+        if manager.is_loaded(key):
+            continue
+        try:
+            manager.load_model(key, local_files_only=True)
+        except Exception as exc:
+            load_errors[key] = f"{type(exc).__name__}: {exc}"
+    return load_errors
+
+
 @app.get("/health")
 def health() -> Dict[str, str]:
     return {"status": "ok", "service": "halluciguard-api"}
+
+
+@app.get("/readiness")
+def readiness() -> Dict[str, Any]:
+    """Report readiness in the API process without starting a detection request."""
+    engine = get_engine()
+    load_errors = ensure_required_models_loaded(engine)
+    statuses = engine.check_all_readiness()
+    return {
+        "expected_methods": len(METHOD_ORDER),
+        "ready_methods": sum(1 for item in statuses.values() if item.is_ready),
+        "methods": {
+            name: {
+                "is_ready": item.is_ready,
+                "model_id": item.model_id,
+                "device": item.device,
+                "reason": item.reason,
+            }
+            for name, item in statuses.items()
+        },
+        "model_load_errors": load_errors,
+    }
 
 
 @app.post("/detect")
@@ -45,6 +86,7 @@ def detect(payload: DetectPayload) -> Dict[str, Any]:
     """Run the five-method detection pipeline for one claim and its context."""
     try:
         engine = get_engine()
+        model_load_errors = ensure_required_models_loaded(engine)
         request = DetectionRequest(
             question=payload.question,
             context=payload.context,
@@ -60,9 +102,14 @@ def detect(payload: DetectPayload) -> Dict[str, Any]:
 
     score = report.consensus_hallucination_score
     verdict = report.consensus_verdict.value
+    ensemble = report.metadata.get("ensemble", {})
+    expected_methods = int(ensemble.get("expected_methods", len(METHOD_ORDER)))
+    completed_methods = int(ensemble.get("completed_methods", 0))
+    is_complete = completed_methods == expected_methods
+    # Never expose a partial ensemble score as a final binary decision.
     is_hallucination: Optional[bool] = None
     confidence: Optional[float] = None
-    if score is not None:
+    if score is not None and is_complete:
         is_hallucination = bool(score >= payload.threshold)
         confidence = round(max(score, 1.0 - score), 4)
 
@@ -80,9 +127,16 @@ def detect(payload: DetectPayload) -> Dict[str, Any]:
         "is_hallucination": is_hallucination,
         "confidence": confidence,
         "hallucination_score": score,
-        "verdict": verdict,
+        "verdict": verdict if is_complete else "Incomplete",
+        "evaluation_status": {
+            "is_complete": is_complete,
+            "completed_methods": completed_methods,
+            "expected_methods": expected_methods,
+            "message": "All detectors completed." if is_complete else "Partial result only; no final ensemble decision was produced.",
+        },
+        "model_load_errors": model_load_errors,
         "evidence": evidence,
         "method_results": {name: result.to_dict() for name, result in report.method_results.items()},
-        "ensemble": report.metadata.get("ensemble", {}),
+        "ensemble": ensemble,
         "error_taxonomy": report.metadata.get("error_taxonomy", {}),
     }
