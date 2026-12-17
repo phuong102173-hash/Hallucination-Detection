@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 from config.config import AppConfig
 from src.detection.base import BaseDetector
+from src.detection.error_taxonomy import classify_error_types
 from src.detection.factscore import FactScoreDetector
 from src.detection.hhem_detector import HHEMDetector
 from src.detection.llm_judge import LLMJudgeDetector
@@ -116,6 +117,7 @@ class DetectionEngine:
             consensus_verdict=consensus_verdict,
             consensus_hallucination_score=consensus_score,
             total_claims=max_claims,
+            metadata={"error_taxonomy": classify_error_types(request, results)},
         )
 
     @staticmethod
