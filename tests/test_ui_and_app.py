@@ -39,3 +39,27 @@ def test_all_seven_streamlit_pages_render_without_exception() -> None:
         at.sidebar.radio[0].set_value(option_label).run()
         assert not at.exception, f"Exception on page {option_label}: {at.exception}"
         assert at.title[0].value == expected_title
+
+
+def test_scenario_request_payloads() -> None:
+    from src.ui.pages import build_scenario_request
+
+    qa = build_scenario_request(
+        scenario_type="qa",
+        question="What is the capital of France?",
+        context="Paris is the capital of France.",
+        answer="Paris.",
+    )
+    assert qa.metadata["scenario_type"] == "qa"
+    assert qa.context == "Paris is the capital of France."
+    assert qa.knowledge_chunks is None
+
+    rag = build_scenario_request(
+        scenario_type="rag",
+        question="What is the capital of France?",
+        context="Source 1: Paris is the capital of France.\\n\\nSource 2: France is in Europe.",
+        answer="Paris.",
+    )
+    assert rag.metadata["scenario_type"] == "rag"
+    assert len(rag.knowledge_chunks or []) == 2
+    assert rag.context.count("Source") == 2
