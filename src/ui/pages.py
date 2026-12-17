@@ -726,9 +726,20 @@ def render_evaluation_page(
     ["validation", "val", "train", "non_image", "image", "all"],
 )
             max_samples = st.number_input("Số mẫu tối đa để chạy", min_value=1, max_value=500, value=25)
-            chosen_methods = st.multiselect("Phương pháp đánh giá:", METHOD_ORDER, default=["factscore"])
+            chosen_methods = st.multiselect(
+                "Phương pháp đánh giá (bắt buộc đủ 5 để so sánh công bằng):",
+                METHOD_ORDER,
+                default=METHOD_ORDER,
+            )
+            st.caption(
+                "Validation dùng để so sánh/chọn phương pháp; Calibration dùng để hiệu chỉnh threshold. "
+                "Test đã khóa nhãn không xuất hiện trong quy trình này."
+            )
 
             if st.button("Chạy Evaluation trên Dataset", type="primary"):
+                if set(chosen_methods) != set(METHOD_ORDER):
+                    st.error("Để so sánh công bằng, hãy chọn đủ cả 5 phương pháp.")
+                    st.stop()
                 samples = dataset_mgr.load_processed(ds_name, split=split_sel, limit=int(max_samples))
                 if not samples:
                     st.warning("Dataset hoặc split đã chọn không có mẫu nào.")
@@ -762,7 +773,15 @@ def render_evaluation_page(
                             for m in chosen_methods
                         ]
                     else:
-                        metrics_list = eval_engine.compare_methods(samples, preds_by_method)
+                        metrics_list = eval_engine.compare_methods_common_subset(
+                            samples,
+                            preds_by_method,
+                            required_methods=METHOD_ORDER,
+                        )
+                        for met in metrics_list:
+                            met.benchmark = ds_name
+                            met.comparison_scope = "common_subset"
+                            met.methods_included = list(METHOD_ORDER)
 
                     st.session_state["latest_eval_metrics"] = metrics_list
                     for met in metrics_list:
@@ -812,6 +831,10 @@ def render_evaluation_page(
     if metrics_list:
         st.divider()
         st.subheader("Kết quả đánh giá")
+        st.caption(
+            "Các phương pháp được so sánh trên cùng tập mẫu giao nhau; "
+            "mẫu chỉ được tính khi cả 5 detector hoàn tất và có dự đoán nhị phân."
+        )
         eval_df = pd.DataFrame([m.to_dict() for m in metrics_list])
         st.dataframe(
             eval_df[
