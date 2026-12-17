@@ -21,6 +21,9 @@ plotly>=5.22.0
 # HTTP Client for API Providers & Dataset Download
 requests>=2.31.0
 
+# Kaggle training data utilities
+datasets>=3.0.0
+
 # Testing
 pytest>=8.2.0
 
