@@ -57,7 +57,7 @@ def test_scenario_request_payloads() -> None:
     rag = build_scenario_request(
         scenario_type="rag",
         question="What is the capital of France?",
-        context="Source 1: Paris is the capital of France.\\n\\nSource 2: France is in Europe.",
+        context="Source 1: Paris is the capital of France.\n\nSource 2: France is in Europe.",
         answer="Paris.",
     )
     assert rag.metadata["scenario_type"] == "rag"
