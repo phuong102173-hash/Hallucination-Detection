@@ -92,9 +92,12 @@ class HHEMDetector(BaseDetector):
         tokenizer = rec.tokenizer
 
         if hasattr(model, "predict"):
+            # Vectara HHEM predict() returns hallucination probability:
+            # higher means less consistent with the source. Convert to consistency.
             scores = model.predict([(premise, hypothesis)])
-            val = float(scores[0])
-            return max(0.0, min(1.0, val))
+            hallucination_probability = float(scores[0])
+            consistency = 1.0 - hallucination_probability
+            return max(0.0, min(1.0, consistency))
 
         inputs = tokenizer(
             premise,
